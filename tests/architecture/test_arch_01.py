@@ -13,7 +13,10 @@ def find_forbidden_imports(source: str) -> list[str]:
         if isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            modules = ["." * node.level + (node.module or "")]
+            # 連同匯入的名稱一起檢查，才抓得到 `from app import adapters`
+            base = "." * node.level + (node.module or "")
+            sep = "." if node.module else ""
+            modules = [f"{base}{sep}{alias.name}" for alias in node.names]
         else:
             continue
         for module in modules:
@@ -45,6 +48,8 @@ def test_arch_01_scanner_detects_forbidden_import():
             "from openai import OpenAI",
             "from app.adapters.fakes import clock",
             "from ..adapters import llm",
+            "from app import adapters",
+            "from . import adapters",
             "import datetime",
             "from app.ports.clock import Clock",
         ]
@@ -53,8 +58,10 @@ def test_arch_01_scanner_detects_forbidden_import():
     assert find_forbidden_imports(source) == [
         "sqlite3",
         "httpx.client",
-        "fastapi",
-        "openai",
-        "app.adapters.fakes",
-        "..adapters",
+        "fastapi.FastAPI",
+        "openai.OpenAI",
+        "app.adapters.fakes.clock",
+        "..adapters.llm",
+        "app.adapters",
+        ".adapters",
     ]

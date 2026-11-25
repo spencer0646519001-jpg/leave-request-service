@@ -2,7 +2,9 @@
 name = "leave-request-service"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "tzdata>=2026.6",
+]
 
 [dependency-groups]
 dev = [
