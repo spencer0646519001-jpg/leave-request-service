@@ -23,7 +23,7 @@
 5. 實作（Green）→ commit `feat(<M>): green`；經 Codex review hook，Claude Code 套用修正。
 6. 更新 README（§0.5）。
 7. 回報時間（§0.4）。
-8. git push 由 Spencer 執行。
+8. git commit／push 由 Claude Code 執行，但每次都要先列出內容、取得 Spencer 確認同意；不得 push 到 main。
 
 M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spencer 與 Claude 一起定案再實作。
 
