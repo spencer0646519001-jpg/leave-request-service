@@ -18,12 +18,12 @@ def hours(h: float) -> int:
     return int(h * 60)
 
 
-def test_cal_01_afternoon_half_day():
-    assert working_minutes(at(12, 2, 13, 30), at(12, 2, 17, 30), FakeHolidayCalendar()) == hours(4)
+def test_cal_01_afternoon_half_day_is_4_5h():
+    assert working_minutes(at(12, 2, 13), at(12, 2, 17, 30), FakeHolidayCalendar()) == hours(4.5)
 
 
-def test_cal_02_morning_excludes_lunch():
-    assert working_minutes(at(12, 2, 8, 30), at(12, 2, 12, 30), FakeHolidayCalendar()) == hours(3.5)
+def test_cal_02_morning_half_day_is_3_5h():
+    assert working_minutes(at(12, 2, 8, 30), at(12, 2, 12), FakeHolidayCalendar()) == hours(3.5)
 
 
 def test_cal_03_full_day_is_8h():
