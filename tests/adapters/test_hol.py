@@ -1,4 +1,7 @@
-"""HOL-01～04：政府行政機關辦公日曆表 CSV adapter。只讀 repo 內樣本，不連網。"""
+"""HOL-01～04：政府行政機關辦公日曆表 CSV adapter。只讀 repo 內樣本，不連網。
+
+sample_2026.csv 刻意保留 UTF-8 BOM，與 data/holidays/ 的真實檔相同。
+"""
 
 from datetime import date
 from pathlib import Path
