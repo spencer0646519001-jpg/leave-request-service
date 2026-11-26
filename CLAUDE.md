@@ -8,4 +8,4 @@
 - 發現 spec 有漏洞或矛盾：停下回報，不要自行決定。
 - 每個 milestone 結束依 spec §0.4 回報時間；落後時主動提醒並依 §0.6 砍除順序提出建議。
 - Spencer 擋下 AI 決定的時刻，記到 `notes/ai-decisions.md`。
-- git push 由 Spencer 執行。
+- Claude 可以 git commit 與 push，但每次都要先列出內容、取得 Spencer 確認同意後才執行；不得 push 到 main。
