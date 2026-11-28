@@ -214,4 +214,4 @@ def test_db_15_audit_log_update_delete_aborted(db: Path, conn: sqlite3.Connectio
     with pytest.raises(sqlite3.IntegrityError, match="audit_log is append-only"):
         conn.execute(sql)
 
-    assert conn.execute("SELECT actor FROM audit_log").fetchall() == [(SYSTEM,)]
+    assert [tuple(r) for r in conn.execute("SELECT actor FROM audit_log")] == [(SYSTEM,)]

@@ -397,3 +397,19 @@ def test_dec_09_rejected_review_not_audited(make_api):
         ("SYSTEM", "PENDING_REVIEW"),
         ("M001", "REJECTED"),
     ]
+
+
+def test_dec_09_overlapping_review_409_not_audited(make_api):
+    # 重疊在 approve_and_reserve 交易內才擋下（REV-03）：先寫稽核再預留會留下假的 APPROVED
+    api = make_api()
+    pending = api.submit_pending("E001")
+    api.parser.result = NEXT_WED_FULL_DAY
+    assert api.submit("E001").json()["status"] == "APPROVED"
+
+    response = api.review("M001", pending["id"], "approve", pending["version"])
+
+    assert response.status_code == 409
+    assert [row[1:3] for row in api.audit_rows()] == [
+        ("SYSTEM", "PENDING_REVIEW"),
+        ("SYSTEM", "APPROVED"),
+    ]

@@ -30,6 +30,7 @@ from app.domain.models import (
 )
 from app.domain.reason_codes import ReasonCode
 from app.ports.parser import ParserBadOutput, ParserTimeout
+from app.ports.repositories import DuplicateRequestError
 
 
 def at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
@@ -496,3 +497,71 @@ def test_dec_09_idempotent_replay_not_audited():
 
     assert replayed == first
     assert [e.request_id for e in world.audit.events] == [first.id]
+
+
+def test_dec_09_decision_write_failure_not_audited():
+    # 駁回紀錄寫不進去 → 例外往外拋（DEC-08 附註），而且不能留下「不存在的決策」的稽核
+    world = World(TODAY_FULL_DAY)
+    world.requests = Exploding(world.requests, "add")
+
+    with pytest.raises(RuntimeError, match="injected failure in add"):
+        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+
+    assert world.audit.events == []
+
+
+def test_dec_09_failed_reservation_audits_fallback_not_approval():
+    # 先寫 APPROVED 稽核再預留的實作：預留失敗時會留下一筆沒發生過的核准
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = Exploding(world.requests, "approve_and_reserve")
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert [(e.action, e.request_id) for e in world.audit.events] == [
+        (Status.PENDING_REVIEW, result.id)
+    ]
+
+
+def test_dec_09_audit_failure_propagates_after_decision_stored():
+    # spec DEC-09 寫入時機：稽核失敗不能被吞掉（也不能被 fail-closed 改寫成另一個決策）
+    world = World(NEXT_WED_FULL_DAY)
+    world.audit = Exploding(world.audit, "record")
+
+    with pytest.raises(RuntimeError, match="injected failure in record"):
+        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+
+    stored = world.requests.find_by_idempotency_key("E001", "key-1")
+    assert stored is not None
+    assert stored.status is Status.APPROVED
+    assert world.reserved("E001") == 480
+
+
+class DuplicateKeyRace:
+    """approve_and_reserve 前，另一個同 key 的請求搶先核准並寫入；本筆撞 UNIQUE（IDEM-05）。"""
+
+    def __init__(self, inner: InMemoryRequestRepo) -> None:
+        self._inner = inner
+
+    def approve_and_reserve(
+        self, request: LeaveRequest, *, balance_version: int, expected_request_version: int | None
+    ) -> bool:
+        winner = replace(request, id="winner")
+        assert self._inner.approve_and_reserve(
+            winner, balance_version=balance_version, expected_request_version=None
+        )
+        raise DuplicateRequestError(request.employee_id, request.idempotency_key)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_dec_09_duplicate_key_race_loser_not_audited():
+    # 輸家走 DuplicateRequestError 的 catch 路徑回傳贏家的結果，不能再記一筆
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = DuplicateKeyRace(world.requests)
+
+    result = world.service().execute("E001", "請假原文", idempotency_key="key-1")
+
+    assert result.id == "winner"
+    assert world.audit.events == []
