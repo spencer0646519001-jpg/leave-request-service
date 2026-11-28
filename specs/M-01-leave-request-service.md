@@ -53,8 +53,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | M1 | 工作日曆與國定假日 | 1.0h |
 | M2 | 日期解析與驗證 | 1.0h |
 | M3 | 餘額與規則 | 0.75h |
+| M4b | 資料庫層防護（§6.5）、SQLite repositories（**在 M4 之前做**） | 0.5h |
 | M4 | 決策、fail-closed、餘額預留（樂觀鎖） | 1.0h |
-| M4b | 資料庫層防護（§6.5） | 0.5h |
 | M5 | LLM Parser adapter（最小權限） | 0.75h |
 | M6 | HTTP API、身分、權限、冪等、審核、待審清單 | 1.75h |
 | M7 | 評估集 | 1.5h |
@@ -160,7 +160,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | `leave_type` | `"annual" \| "sick" \| "personal" \| null` | 特休 / 病假 / 事假 |
 | `start` / `end` | ISO datetime \| null | Asia/Taipei |
 | `date_span` | str \| null | 原文日期片段 |
-| `stated_hours` | number \| null | 「上午半天」→ 3.5、「下午半天」→ 4.5（未指明上下午的「半天」如何處理：M2 開始前定案） |
+| `stated_hours` | number \| null | 「上午半天」→ 3.5、「下午半天」→ 4.5；未指明上下午的「半天」→ `stated_hours` 為 null，`ambiguities` 記一筆 → `PARSE_AMBIGUOUS` 轉人工 |
 | `reason` | str \| null | 原因（可能含健康資訊） |
 | `ambiguities` | list[str] | LLM 標出的不確定點 |
 
@@ -211,7 +211,17 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 ## 5. 業務規則與假設（全部寫進 README）
 
 - **日期基準**：相對時間以 `submitted_at` 為基準，Asia/Taipei；指定日期以指定為準，無年份推最近的未來日期；「下週X」= 下一個日曆週（週一起算）的週X；程式依 `date_span` 重算並比對。
-- **可重算語法**：今天、明天、後天、這週X、下週X、M/D、M月D日；其他 → `DATE_UNVERIFIED`。
+- **可重算語法**：今天、明天、後天、這週X、下週X（X = 一～日）、M/D、M月D日；其他 → `DATE_UNVERIFIED`。
+  - 解析從嚴：span 只能由上述說法、空白和「到／至」組成，多出任何字（例「下星期三」「下週三下午」）→ `DATE_UNVERIFIED`；不存在的日期（例 2/30）→ `DATE_UNVERIFIED`；`date_span` 為 null → `DATE_UNVERIFIED`。
+  - 無年份 M/D 等於申請當天 → 算當天。
+  - 區間：`<單日> 到 <單日>`、`<單日> 至 <單日>`，兩端各自重算，前段比對 `start` 的日期、後段比對 `end` 的日期。
+  - 單日：`start`、`end` 的日期都要等於重算結果。
+  - 同一段有兩個日期說法、沒有用「到／至」連接：結果不同 → `DATE_CONFLICT`；結果相同（例「下週三 12/2」）→ 接受。
+  - `start`／`end` 為 null → `PARSE_NO_DATE`，仍要檢查 `date_span` 能否重算、有無矛盾（需要 `start`／`end` 的比對、過去日期、區間檢查則跳過）。`DATE_IN_PAST` 以 LLM 的 `start` 日期判斷，早於申請當天才算。`INVALID_RANGE`：`end <= start`。
+  - 日期驗證回傳所有符合的 reason，優先順序由決策層（M4）決定。
+- **待出題主管確認的設定值**（改 `.env` 即可，程式不寫死）：
+  - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M4、M6 讀取。
+  - `LEAVE_UNIT_MINUTES`：最小請假單位，正整數，預設 `1`。內部一律以分鐘儲存。目前不進位、不轉人工，照實際分鐘數扣（例：請 1.5h 扣 90 分鐘），效果等同 `LEAVE_UNIT_MINUTES=1`；若出題主管回覆單位大於 1，再決定非整數倍的處理。M3 讀取。
 - **工作時間**：08:30–17:30，午休 12:00–13:00，每日 8h；上午半天 08:30–12:00（3.5h）、下午半天 13:00–17:30（4.5h）。上班時段以外（含午休）的時間不計入，例：12/2 11:00 → 14:00 = 2h。
 - **上班日**：以行政院人事行政總處「政府行政機關辦公日曆表」為準（含補班日），不以星期幾判斷。
 - **假別**：特休、病假、事假。
@@ -253,7 +263,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 - INFO 等級 log 不記錄請假原文。
 
 ### 6.4 並發與冪等
-- **預留餘額（樂觀鎖）**：讀取餘額與 `version` → 計算可用 → `UPDATE ... SET reserved = reserved + h, version = version + 1 WHERE employee_id = ? AND leave_type = ? AND version = ?`。影響 0 列 → 重試 1 次 → 仍失敗 → `CONCURRENT_UPDATE`。申請狀態更新與預留在**同一交易**。
+- **預留餘額（樂觀鎖）**：讀取餘額與 `version` → 計算可用 → `UPDATE ... SET reserved = reserved + h, version = version + 1 WHERE employee_id = ? AND leave_type = ? AND version = ?`。影響 0 列 → 重試 1 次 → 仍失敗 → `CONCURRENT_UPDATE`。申請狀態更新與預留在**同一交易**：由 repository 的**單一方法**一次完成（「預留 + 寫入申請」），不拆成 `BalanceRepository.reserve` 與 `LeaveRequestRepository.update` 兩次呼叫；送出時的自動核准與人工核准（§6.4 審核）都走這個方法。方法名稱與簽名在 M4 計畫中與 Spencer 定案。
 - **審核**：`POST /leave-requests/{id}/review` 必須帶 `version`；`UPDATE ... WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'`；影響 0 列 → 409。人工核准同樣走預留流程。
 - **冪等**：`POST /leave-requests` 必須帶 `Idempotency-Key` header。同一使用者、同一 key 重送 → 回傳第一次的結果，不重新呼叫 LLM、不重複預留。同 key 但內容不同 → 422。
 
@@ -376,6 +386,21 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DATE-09 | 11/24 | end ≤ start | `INVALID_RANGE` |
 | DATE-10 | 11/24 | span「月底」 | `DATE_UNVERIFIED` |
 | DATE-11 | 11/26（四） | span「這週三」 | `DATE_IN_PAST` |
+| DATE-12 | 11/24 | 「今天」 | 11/24 |
+| DATE-13 | 11/24 | 「後天」 | 11/26 |
+| DATE-14 | 11/24 | 「12月5日」 | 2026-12-05 |
+| DATE-15 | 11/24 | 「11/24」 | 2026-11-24 |
+| DATE-16 | 11/24 | span「12/4 到 12/7」、LLM 12/4→12/7 | 通過（無 reason） |
+| DATE-17 | 11/24 | span「12/4 到 12/7」、LLM end 12/8 | `DATE_MISMATCH` |
+| DATE-18 | 11/24 | span「月底」、start／end 為 null | `PARSE_NO_DATE` 與 `DATE_UNVERIFIED` 都要回傳 |
+
+設定值 `CFG`（§5「待出題主管確認的設定值」）：
+
+| AC | 輸入 | 預期 |
+|---|---|---|
+| CFG-01 | 未設定 `DECISION_MODE`、`LEAVE_UNIT_MINUTES` | `auto`、`1` |
+| CFG-02 | `DECISION_MODE=foo` | 啟動報錯（fail-closed） |
+| CFG-03 | `LEAVE_UNIT_MINUTES=0` | 啟動報錯（fail-closed） |
 
 ### M3 餘額與規則 `BAL` / `RULE`（0.75h）
 
@@ -386,10 +411,11 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | BAL-03 | E003 特休 12h | `INSUFFICIENT_BALANCE`，message 含「差 4 小時」 |
 | BAL-04 | E003 特休已預留 4h，再申請 8h | `INSUFFICIENT_BALANCE` |
 | BAL-05 | E999 | `UNKNOWN_EMPLOYEE` |
-| RULE-01 | 特休，submitted 11/24，start 11/25 | PASS |
-| RULE-02 | 特休，submitted 11/24，start 11/24 | `ANNUAL_NOTICE_VIOLATION` |
+| BAL-06 | 員工在名錄，但查不到該假別的餘額列 | 拋例外（資料錯誤；M4 轉為 `INTERNAL_ERROR`），不得當成餘額 0 或略過檢查 |
+| RULE-01 | 特休，submitted 11/24 17:00，start 11/25 08:30 | PASS（以日曆日計，不要求滿 24 小時） |
+| RULE-02 | 特休，submitted 11/24 08:00，start 11/24 13:00 | `ANNUAL_NOTICE_VIOLATION` |
 | RULE-03 | 病假，start = 當天 | PASS |
-| RULE-04 | 病假，start = 前一天 | `DATE_IN_PAST` |
+| RULE-04 | 病假，start = 前一天 | `DATE_IN_PAST`（由 M2 `validate_dates` 產生，規則層不重複產生；以「日期驗證 + 規則」合併結果測試） |
 | RULE-05 | 事假，餘額足夠 | PASS |
 | RULE-06 | stated 4，計算 8 | `HOURS_MISMATCH` |
 | RULE-07 | 計算 0 | `ZERO_HOURS` |
@@ -410,7 +436,9 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CONC-04 | 預留交易中途拋錯 | 回滾，`reserved` 不變，申請不為 APPROVED |
 | DEC-09 `[B]` | 每次決策 | 寫入 AuditLog |
 
-### M4b 資料庫層防護 `DB`（0.5h）
+### M4b 資料庫層防護 `DB`（0.5h，**在 M4 之前做**）
+
+> 順序調整理由：M4 的 CONC-01／CONC-04 要在 SQLite 檔案 DB 上測並發與回滾，所以先建 `adapters/sqlite/`（連線、schema、trigger、交易、`SqliteBalanceRepo`、`SqliteRequestRepo`，實作 M0 既有的 ports）。M4 新增的「預留 + 寫入申請」方法由 M4 補進 SQLite 與 in-memory 兩個 adapter。
 
 > 這些測試直接對 SQLite 執行原始 SQL，繞過應用程式邏輯，證明資料庫本身就會擋。
 
@@ -584,7 +612,7 @@ README 章節：
 |---|---|---|---|---|---|
 | 11/25（三） | 1.5–2h | M0、M1 | 1.75h | 0–0.25h | 1.75h |
 | 11/26（四） | 1.5–2h | M2、M3 | 1.75h | 0–0.25h | 3.5h |
-| 11/27（五） | 1.5–2h | M4、M4b | 1.5h | 0–0.5h | 5.0h |
+| 11/27（五） | 1.5–2h | M4b、M4 | 1.5h | 0–0.5h | 5.0h |
 | 11/28（六） | 3–4h | M5、M6、M9（前端） | 3.25h | 0.75h（以 4h 計） | 8.25h |
 | **11/29（日）** | 3–4h | **M7、M8 → 檢查點：可用作品（含前端）+ 評估完成 + README 含後續規劃** | 2.0h | **1–2h** | **10.25h** |
 | 11/30（一） | — | **整天緩衝**：補落後進度、最後檢查、交件 | — | 全部 | — |

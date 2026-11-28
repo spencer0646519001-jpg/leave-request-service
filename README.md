@@ -11,10 +11,10 @@
 |---|---|
 | M0 骨架（domain model、ports、fake adapters、架構測試） | ✅ |
 | M1 工作日曆與國定假日 | ✅ |
-| M2 日期解析與驗證 | ⏳ |
-| M3 餘額與規則 | ⏳ |
+| M2 日期解析與驗證 | ✅ |
+| M3 餘額與規則 | ✅ |
 | M4 決策、fail-closed、餘額預留 | ⏳ |
-| M4b 資料庫層防護 | ⏳ |
+| M4b 資料庫層防護 | ✅ |
 | M5 LLM Parser | ⏳ |
 | M6 HTTP API、身分、權限、冪等、審核 | ⏳ |
 | M7 評估集 | ⏳ |
@@ -28,6 +28,7 @@
 ```bash
 uv sync
 cp .env.example .env   # LLM_PROVIDER 必填：fake 或 openai_compat
+DATABASE_PATH=leave.db uv run python -m scripts.seed   # 建立種子資料庫（已存在就拒絕覆寫）
 uv run pytest
 ```
 
@@ -76,11 +77,55 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
   - 查詢的日期不在已載入的資料內時，回傳 `CALENDAR_UNAVAILABLE` 並轉人工，不改用星期幾推測。
   - CSV 缺少欄位、日期不是 `YYYYMMDD`、或 `是否放假` 不是 0／2 時，載入當下就報錯。
 
-（M2–M4 的規則隨進度補上）
+- **日期驗證**：LLM 會回傳原文日期片段（`date_span`）和它算的 `start`／`end`。程式不相信 LLM 算的日期，自己從 `date_span` 重算一次再比對（`app/domain/dates.py`）。
+  - 基準是申請時間 `submitted_at` 換成 Asia/Taipei 之後的日期。
+  - 認得的說法：今天、明天、後天、這週X、下週X（X = 一～日，一週從週一開始）、M/D、M月D日。
+    - 「下週X」是下一個日曆週的週X。例：11/24（二）和 11/29（日）說「下週三」都是 12/2。
+    - 「這週X」已經過去就是過去的日期，不會自動改成下週。
+    - 沒寫年份的日期推最近的未來日期，申請當天算當天。例：11/24 說「1/5」是 2027-01-05，說「11/24」是 2026-11-24。
+  - 多天用「A 到 B」或「A 至 B」，兩端各自重算，分別比對 `start`、`end`。
+  - 轉人工的情況：
+    - 認不得的說法，或 span 多了任何其他字（例「月底」「下星期三」「下週三下午」）→ `DATE_UNVERIFIED`。
+    - 同一段裡兩個說法指向不同天（例「下週三 12/5」）→ `DATE_CONFLICT`。
+    - 重算結果和 LLM 的日期不同 → `DATE_MISMATCH`。
+    - 開始日期早於申請當天 → `DATE_IN_PAST`。
+    - 結束時間不晚於開始時間 → `INVALID_RANGE`。
+  - 已知限制：沒寫年份的「2/29」只往後找今年和明年，找不到就回 `DATE_UNVERIFIED`（例 2026-03-01 說「2/29」不會推到 2028）。辦公日曆只載入到 2027，就算推到 2028 也會因 `CALENDAR_UNAVAILABLE` 轉人工，結果一樣。
+- **沒說上午或下午的「半天」**：不猜，轉人工（`PARSE_AMBIGUOUS`）。
+- **待出題主管確認的設定值**：收到回覆後只要改 `.env`，不用改程式。
+  - `DECISION_MODE`：`auto`（預設）由系統直接核准或駁回；`recommend` 時系統只給建議，每一筆都交給當班主管確認。
+  - `LEAVE_UNIT_MINUTES`：最小請假單位，單位是分鐘，預設 `1`。內部一律用分鐘儲存，改單位不用改資料。目前請假時數不進位，照實際分鐘數扣（請 1.5 小時就扣 90 分鐘）。
+  - 值打錯時，程式啟動就會報錯，不會默默改用預設值。
+
+- **餘額與規則**（`app/domain/rules.py`）：檢查時回報所有違反的規則，准駁由決策層決定。
+  - 時數一律由起訖時間計算；LLM 解析出的 `stated_hours` 只拿來交叉比對，不一致 → `HOURS_MISMATCH` 轉人工（精確比對，不設容差）。
+  - 區間內沒有工作時數（例：只請週末）→ `ZERO_HOURS` 轉人工。
+  - **可用餘額 = 餘額 − 已預留**。申請時數大於可用餘額 → `INSUFFICIENT_BALANCE` 轉人工，訊息寫出差幾小時（例「差 4 小時」）；剛好等於可用餘額可以通過。
+  - 員工不在名錄 → `UNKNOWN_EMPLOYEE` 轉人工。員工在名錄、卻查不到該假別的餘額資料 → 視為資料錯誤拋例外，由決策層轉成 `INTERNAL_ERROR`，不當成餘額 0。
+  - **特休提前 1 天**：以台北的日曆日計，開始日期必須晚於申請日期，不要求滿 24 小時（11/24 17:00 申請 11/25 08:30 可以）；同一天申請，即使時間在後面也不行 → `ANNUAL_NOTICE_VIOLATION`（駁回）。
+  - **病假、事假**：當天可以申請；日期早於申請當天由日期驗證回報 `DATE_IN_PAST` 轉人工。
+
+（M4 的決策規則隨進度補上）
 
 ## 安全設計
 
-（隨 M4–M6 補上）
+### 資料庫層防護（SQLite，`app/adapters/sqlite/`）
+
+應用程式是第一道防線，資料庫是最後一道：就算程式有 bug，資料庫也拒絕寫入不合法的資料。這些都有測試直接下原始 SQL 驗證（DB-01～14）。
+
+- **每條連線**：`foreign_keys = ON`（SQLite 預設是關的）、`journal_mode = WAL`（讀寫可同時進行）、`busy_timeout = 5000`、`synchronous = NORMAL`。
+- **Schema 約束**（`schema.sql`，STRICT 表，型別不符直接拒絕）：
+  - `reserved_minutes <= balance_minutes`：資料庫本身拒絕超額預留。
+  - `UNIQUE(employee_id, idempotency_key)`：重複申請在資料庫層就擋下。
+  - 角色、假別、狀態都有 `CHECK IN (...)`；分鐘數不得為負；外鍵指向員工表。
+- **狀態轉移 trigger**：只允許 `PENDING_REVIEW → APPROVED / REJECTED`，其他改狀態的 UPDATE 一律中止。寫回同一個狀態不算轉移。
+- **交易**：寫入一律 `BEGIN IMMEDIATE`（一開始就拿寫入鎖），成功 commit、任何例外 rollback。
+- **查詢安全**：只用 `?` 參數化查詢；AST 測試（DB-09）確保 `execute` 的 SQL 都是字串常數，不能用 f-string、`%`、`.format()` 或字串相加組出來。
+- **存取邊界**：整個 `app/` 只有 `adapters/sqlite/` 可以 import `sqlite3`（DB-10）；GET 端點用唯讀連線（`mode=ro`）。
+- **檔案**：路徑由 `DATABASE_PATH` 設定；資料庫檔不進 git；POSIX 上建立時權限 `0600`。`PRAGMA user_version` 記錄 schema 版本，版本不符時拒絕啟動。
+- **儲存單位**：時數一律存整數分鐘（1.5h 存 90），API 與畫面才換成小時。
+
+（身分、權限、LLM 最小權限、並發、冪等隨 M4–M6 補上）
 
 ## 規模考量：2,000 筆／天
 
