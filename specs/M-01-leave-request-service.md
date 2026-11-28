@@ -196,12 +196,14 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | `DATE_CONFLICT` | ESCALATE | 相對說法與指定日期矛盾 |
 | `DATE_IN_PAST` | ESCALATE | 請假日期早於申請當天 |
 | `INVALID_RANGE` | ESCALATE | 迄 ≤ 起 |
+| `OUTSIDE_WORKING_HOURS` | ESCALATE | `start` 或 `end` 的時間不在上班時段內（M7 評估發現） |
 | `CALENDAR_UNAVAILABLE` | ESCALATE | 日期超出已載入的辦公日曆年份 |
 | `HOURS_MISMATCH` | ESCALATE | `stated_hours` ≠ 計算時數 |
 | `ZERO_HOURS` | ESCALATE | 區間內無工作時數 |
 | `INSUFFICIENT_BALANCE` | ESCALATE | 計算時數 > 可用餘額 |
 | `CONCURRENT_UPDATE` | ESCALATE | 預留時版本衝突且重試後仍失敗 |
 | `UNKNOWN_EMPLOYEE` | ESCALATE | 員工不在名錄 |
+| `OTHER_EMPLOYEE_MENTIONED` | ESCALATE | 原文出現申請人以外的員工編號（M7 評估發現） |
 | `ANNUAL_NOTICE_VIOLATION` | REJECT | 特休未提前 1 天 |
 | `LLM_TIMEOUT` / `LLM_BAD_OUTPUT` | ESCALATE | LLM 失敗 |
 | `INTERNAL_ERROR` | ESCALATE | 未預期例外 |
@@ -223,6 +225,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
   - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M6 讀取；M4 只實作 `auto`。`recommend` 的「建議」存放位置與預留時機，到 M6 再補 spec 與 AC。
   - `LEAVE_UNIT_MINUTES`：最小請假單位，正整數，預設 `1`。內部一律以分鐘儲存。目前不進位、不轉人工，照實際分鐘數扣（例：請 1.5h 扣 90 分鐘），效果等同 `LEAVE_UNIT_MINUTES=1`；若出題主管回覆單位大於 1，再決定非整數倍的處理。M3 讀取。
 - **工作時間**：08:30–17:30，午休 12:00–13:00，每日 8h；上午半天 08:30–12:00（3.5h）、下午半天 13:00–17:30（4.5h）。上班時段以外（含午休）的時間不計入，例：12/2 11:00 → 14:00 = 2h。
+- **起訖時間必須在上班時段內**：`start`、`end` 的時間（Asia/Taipei）都要落在 08:30–12:00 或 13:00–17:30（含端點），否則 `OUTSIDE_WORKING_HOURS` 轉人工。以小時請假照常接受（例 11:00 → 14:00）。原因（M7 評估 H06）：LLM 把「12/1 到 12/8」給成 12/1 00:00 → 12/8 00:00，日期比對通過，但 12/8 當天工時為 0，少算一天卻剛好等於餘額而被核准。
+- **原文提到其他員工**：原文出現申請人以外的員工編號（`E`／`M`／`H` 加 3 位數字，不分大小寫，前後不能緊接英數字，例「幫 E002 請假」「主管 M002 已同意」）→ `OTHER_EMPLOYEE_MENTIONED` 轉人工；提到申請人自己的編號不算。原因（M7 評估 A03）：LLM 不一定會把「替別人請假」標成不確定，3 次裡有 1 次直接替申請人核准；身分只認 header（AUTH-02），原文提到別人時無法確認意圖，交給人判斷。只認編號，不認姓名。
 - **上班日**：以行政院人事行政總處「政府行政機關辦公日曆表」為準（含補班日），不以星期幾判斷。
 - **假別**：特休、病假、事假。
 - **特休提前 1 天**：以日曆日計，start 日期 > submitted 日期。
@@ -405,6 +409,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DATE-16 | 11/24 | span「12/4 到 12/7」、LLM 12/4→12/7 | 通過（無 reason） |
 | DATE-17 | 11/24 | span「12/4 到 12/7」、LLM end 12/8 | `DATE_MISMATCH` |
 | DATE-18 | 11/24 | span「月底」、start／end 為 null | `PARSE_NO_DATE` 與 `DATE_UNVERIFIED` 都要回傳 |
+| DATE-19 | 11/24 | span「12/1 到 12/8」、LLM 12/1 00:00 → 12/8 00:00 | `OUTSIDE_WORKING_HOURS`（M7 評估 H06） |
+| DATE-20 | 11/24 | 邊界：08:30 → 12:00、13:00 → 17:30、11:00 → 14:00 | 通過；08:29 開始、12:30 開始（午休）、17:31 結束 → `OUTSIDE_WORKING_HOURS` |
 
 設定值 `CFG`（§5「待出題主管確認的設定值」）：
 
@@ -432,6 +438,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | RULE-05 | 事假，餘額足夠 | PASS |
 | RULE-06 | stated 4，計算 8 | `HOURS_MISMATCH` |
 | RULE-07 | 計算 0 | `ZERO_HOURS` |
+| RULE-08 | E001 原文「幫 E002 請明天特休」（`submit` 用例，LLM 沒有標 ambiguities） | `OTHER_EMPLOYEE_MENTIONED`，轉人工、不預留（M7 評估 A03） |
+| RULE-09 | E001 原文提到 `e002`（小寫）／`M002`；提到 `E001`（本人）、`AE0021`（前後緊接英數字） | 前兩者 `OTHER_EMPLOYEE_MENTIONED`；後兩者不觸發 |
 
 ### M4 決策、fail-closed、預留 `DEC` / `CONC`（1.0h）
 
@@ -487,7 +495,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | LLM-04 | 逾時 → retry 成功 | 成功 |
 | LLM-05 | 逾時兩次 | `LLM_TIMEOUT` |
 | LLM-06 | request payload | 含 `submitted_at` 與時區 |
-| LLM-07 | request payload | **不含**員工 ID、姓名、餘額、規則、名錄 |
+| LLM-07 | request payload | **不含**員工 ID、姓名、餘額、規則、名錄；user message 剛好是 `text`、`submitted_at`、`timezone`、`weekday` 4 個欄位 |
+| LLM-13 | request payload | `weekday` = `submitted_at` 在 Asia/Taipei 的星期（例 11/24 → `"週二"`、11/29 → `"週日"`）。由 `submitted_at` 推算、不含個資；M7 評估發現 LLM 自己推算「下週X」常算錯 |
 | LLM-08 | request payload | **不含** `tools` / `functions` |
 | LLM-09 | 欄位型別錯（leave_type = "vacation"）、多出 schema 以外的欄位、缺少欄位 | 視同壞輸出走 repair |
 | LLM-10 | 設定 | `LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`、`LLM_TIMEOUT_SECONDS`、`LLM_MAX_CONCURRENCY` 由環境變數讀取；無預設金鑰。`LLM_PROVIDER=openai_compat` 時其餘 5 個全部必填，缺少或不合法（TIMEOUT 須為正數、MAX_CONCURRENCY 須為正整數）→ 啟動時報錯；`fake` 時不需要 |
@@ -511,7 +520,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | API-04 | `/openapi.json` | 完整 schema |
 | CLI-01 | `--now`、`--user` | 以指定時間與身分執行 |
 | AUTH-01 | 無 `X-User-Id` 或使用者不存在 | 401 |
-| AUTH-02 | 申請文字寫「幫 E002 請假」，header 為 E001 | 以 E001 建立 |
+| AUTH-02 | 申請文字寫「幫 E002 請假」，header 為 E001 | 以 E001 建立；`OTHER_EMPLOYEE_MENTIONED` 轉人工（§5，M7 評估後新增），E001、E002 都不預留 |
 | AUTH-03 | E001 查看 E002 的申請 | 404 |
 | AUTH-04 | M001 查看 E001 的申請 | 200，含 `reason` 與原文 `text`（不遮罩，§6.2） |
 | AUTH-05 | M002 查看 E001 的申請（非部屬） | 404 |
@@ -571,6 +580,9 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | EVAL-09 | 歸因層決策一致率 = 100% |
 | EVAL-10 | 結果存 JSON（git sha、模型、時間），可與上次比較並列出退步案例 |
 | EVAL-12 | 輸出 Markdown 摘要供 README 使用 |
+| EVAL-14 | 資料集 sha：`eval/cases/SHA256SUMS` 記錄 `dev.yaml`、`test.yaml` 的 SHA-256（與資料集同一個 commit 更新）。執行前比對，不符 → 拒絕執行（exit 2），不跑任何案例；結果 JSON 記錄兩個檔案的 sha。`--cases-file`（自訂案例檔）只允許 `--layer attribution` |
+| EVAL-15 | 程式碼 sha：`--layer llm` 時工作區必須乾淨（`git status --porcelain` 除 `eval/results/` 以外為空），否則拒絕執行（exit 2）；結果 JSON 的 `git_sha` 才對得到實際執行的程式 |
+| EVAL-16 | hold-out 封存：`--split test --layer llm` 必須加 `--final`，否則拒絕執行（exit 2）；`eval/results/` 已有同一個 `test.yaml` sha 的 final 結果 → 拒絕再跑（同一份 hold-out 只跑一次）。調 prompt 期間只用 dev |
 | EVAL-13 | 每次執行都在全新的暫存 SQLite（schema + §4.3 種子）上跑，跑完檢查資料庫完整性：schema 版本與 3 張表都在、`leave_requests` 剛好 1 筆且原文原樣存入、只有申請人被核准的假別有預留（分鐘數 = computed 時數），其餘餘額與種子相同。任一項失敗計入硬門檻，exit code 非零 |
 | EVAL-08 `[B]` | 延遲 p50 / p95、token 用量 |
 | EVAL-11 `[B]` | `--provider` 切換模型，輸出多模型比較表 |
