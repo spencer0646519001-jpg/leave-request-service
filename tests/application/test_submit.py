@@ -1,4 +1,4 @@
-"""DEC-01～08、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
+"""DEC-01～09、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
 
 import threading
 from contextlib import closing
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.adapters.fakes.audit import InMemoryAuditLog
 from app.adapters.fakes.clock import TAIPEI, FixedClock
 from app.adapters.fakes.directory import FakeDirectory
 from app.adapters.fakes.holidays import FakeHolidayCalendar
@@ -18,7 +19,15 @@ from app.adapters.sqlite.balances import SqliteBalanceRepo
 from app.adapters.sqlite.connection import connect, init_db, seed
 from app.adapters.sqlite.requests import SqliteRequestRepo
 from app.application.submit import SubmitLeaveRequest
-from app.domain.models import SYSTEM, LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
+from app.domain.models import (
+    SYSTEM,
+    AuditEvent,
+    LeaveRequest,
+    LeaveType,
+    Minutes,
+    ParsedRequest,
+    Status,
+)
 from app.domain.reason_codes import ReasonCode
 from app.ports.parser import ParserBadOutput, ParserTimeout
 
@@ -50,6 +59,7 @@ class World:
         # balance_store 是真正的資料；DEC-08 可能把 self.balances 換成會拋錯的包裝，斷言不能經過它
         self.balance_store = self.balances = balances or InMemoryBalanceRepo()
         self.requests = InMemoryRequestRepo(self.balances)
+        self.audit = InMemoryAuditLog()
 
     def service(self) -> SubmitLeaveRequest:
         return SubmitLeaveRequest(
@@ -59,6 +69,7 @@ class World:
             balances=self.balances,
             requests=self.requests,
             clock=FixedClock(),
+            audit=self.audit,
         )
 
     def submit(self, employee_id: str, text: str = "請假原文") -> LeaveRequest:
@@ -345,6 +356,7 @@ def test_conc_01_two_threads_one_approved(tmp_path: Path):
             balances=SqliteBalanceRepo(db),  # 每個 repo 每次操作各開自己的連線
             requests=SqliteRequestRepo(db),
             clock=FixedClock(),
+            audit=InMemoryAuditLog(),
         )
         barrier.wait()
         try:
@@ -438,3 +450,49 @@ def test_rule_13_overlap_lookup_failure_never_approves():
     assert result.status is Status.PENDING_REVIEW
     assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
     assert world.reserved("E001") == 0
+
+
+# ---------- DEC-09 AuditLog ----------
+
+
+def _parser_timeout(world: World) -> None:
+    world.parser = FakeParser(error=ParserTimeout())
+
+
+def _conflict_twice(world: World) -> None:
+    world.requests = RacedRequests(world.requests, world.balances, races=2)
+
+
+@pytest.mark.parametrize(
+    ("parsed", "arrange", "status"),
+    [
+        (NEXT_WED_FULL_DAY, None, Status.APPROVED),
+        (TODAY_FULL_DAY, None, Status.REJECTED),
+        (replace(TODAY_FULL_DAY, stated_hours=4), None, Status.PENDING_REVIEW),
+        (NEXT_WED_FULL_DAY, _parser_timeout, Status.PENDING_REVIEW),
+        (NEXT_WED_FULL_DAY, _conflict_twice, Status.PENDING_REVIEW),
+    ],
+    ids=["approve", "reject", "escalate", "llm_timeout", "concurrent_update"],
+)
+def test_dec_09_every_submit_outcome_audited(parsed, arrange, status: Status):
+    # 每條 return 分支（含核准成功直接 return、fail-closed 轉人工）都要留下剛好 1 筆
+    world = World(parsed)
+    if arrange is not None:
+        arrange(world)
+
+    result = world.submit("E001")
+
+    assert result.status is status
+    assert world.audit.events == [
+        AuditEvent(at=FixedClock().now(), actor=SYSTEM, action=status, request_id=result.id)
+    ]
+
+
+def test_dec_09_idempotent_replay_not_audited():
+    world = World(NEXT_WED_FULL_DAY)
+
+    first = world.submit("E001")
+    replayed = world.submit("E001")  # 同一個 Idempotency-Key 重送
+
+    assert replayed == first
+    assert [e.request_id for e in world.audit.events] == [first.id]

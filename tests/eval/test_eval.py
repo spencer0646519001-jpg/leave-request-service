@@ -19,8 +19,9 @@ from app.adapters.fakes.clock import TAIPEI, FixedClock
 from app.adapters.fakes.directory import FakeDirectory
 from app.adapters.fakes.parser import FakeParser
 from app.adapters.fakes.seed import BALANCES, EMPLOYEES
+from app.adapters.sqlite.audit import SqliteAuditLog
 from app.adapters.sqlite.balances import SqliteBalanceRepo
-from app.adapters.sqlite.connection import connect, init_db, seed
+from app.adapters.sqlite.connection import SCHEMA_VERSION, connect, init_db, seed
 from app.adapters.sqlite.requests import SqliteRequestRepo
 from app.application.submit import SubmitLeaveRequest
 from app.bootstrap import build_calendar
@@ -377,6 +378,7 @@ def _db_after_submit(tmp_path, eval_case: EvalCase):
         balances=SqliteBalanceRepo(path),
         requests=SqliteRequestRepo(path),
         clock=FixedClock(BASE),
+        audit=SqliteAuditLog(path),
     ).execute(eval_case.user_id, eval_case.text, None)
     return path, result
 
@@ -393,7 +395,8 @@ TAMPERING = {
     " (id, employee_id, submitted_at, text, status, decided_by)"
     " VALUES ('R2', 'E001', '2026-11-24T09:00:00+08:00', 'x', 'PENDING_REVIEW', 'SYSTEM')",
     "資料表被刪": "DROP TABLE leave_requests",
-    "schema 版本被改": "PRAGMA user_version = 2",
+    # 不寫死數字：升版後寫死的值可能剛好等於新版本（spec EVAL-13）
+    "schema 版本被改": f"PRAGMA user_version = {SCHEMA_VERSION + 1}",
 }
 
 
