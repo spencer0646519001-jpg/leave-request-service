@@ -1,4 +1,4 @@
-"""DEC-01～08、CONC-01、CONC-05：送出申請的決策、fail-closed 與預留（spec §6.4、§8 M4）。"""
+"""DEC-01～08、CONC-01、CONC-05、LLM-11：送出申請的決策、fail-closed 與預留（spec §6.4、§8 M4）。"""
 
 import threading
 from contextlib import closing
@@ -20,6 +20,7 @@ from app.adapters.sqlite.requests import SqliteRequestRepo
 from app.application.submit import SubmitLeaveRequest
 from app.domain.models import SYSTEM, LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
+from app.ports.parser import ParserBadOutput, ParserTimeout
 
 
 def at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
@@ -187,6 +188,25 @@ def test_dec_08_stage_exception_never_approves(stage: str, method: str):
 
     assert result.status is Status.PENDING_REVIEW
     assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
+    assert world.reserved("E001") == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ParserTimeout(), ReasonCode.LLM_TIMEOUT),
+        (ParserBadOutput(), ReasonCode.LLM_BAD_OUTPUT),
+    ],
+    ids=["timeout", "bad_output"],
+)
+def test_llm_11_parser_failure_maps_to_llm_reason(error: Exception, reason: ReasonCode):
+    world = World(NEXT_WED_FULL_DAY)
+    world.parser = FakeParser(error=error)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (reason,)
     assert world.reserved("E001") == 0
 
 

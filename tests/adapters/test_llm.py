@@ -1,0 +1,281 @@
+"""LLM-01～09、LLM-12、SCALE-02：OpenAICompatParser（spec §4.1、§6.3、§8 M5）。
+
+一律用 fake transport，不連網路。"""
+
+import copy
+import json
+import threading
+from datetime import UTC, datetime
+
+import pytest
+
+from app.adapters.fakes.clock import TAIPEI
+from app.adapters.fakes.seed import EMPLOYEES
+from app.adapters.llm.openai_compat import OpenAICompatParser
+from app.config import load_config
+from app.domain.models import LeaveType, ParsedRequest
+from app.ports.parser import ParserBadOutput, ParserTimeout
+
+OPENAI_COMPAT_ENV = {
+    "LLM_PROVIDER": "openai_compat",
+    "LLM_BASE_URL": "http://127.0.0.1:9/v1",
+    "LLM_MODEL": "dummy-model",
+    "LLM_API_KEY": "dummy-key",
+    "LLM_TIMEOUT_SECONDS": "1",
+    "LLM_MAX_CONCURRENCY": "1",
+}
+
+TEXT = "下週三想請特休一天，家庭旅遊"
+SUBMITTED_AT = datetime(2026, 11, 24, 9, 0, tzinfo=TAIPEI)
+TOOL_KEYS = {"tools", "functions", "tool_choice", "function_call"}
+
+
+def llm_output(**overrides) -> dict:
+    """LLM 對 TEXT 的合法輸出（§4.1 的 7 個欄位）。"""
+    output = {
+        "leave_type": "annual",
+        "start": "2026-12-02T08:30:00+08:00",
+        "end": "2026-12-02T17:30:00+08:00",
+        "date_span": "下週三",
+        "stated_hours": 8,
+        "reason": "家庭旅遊",
+        "ambiguities": [],
+    }
+    output.update(overrides)
+    return output
+
+
+VALID = json.dumps(llm_output(), ensure_ascii=False)
+EXPECTED = ParsedRequest(
+    leave_type=LeaveType.ANNUAL,
+    start=datetime(2026, 12, 2, 8, 30, tzinfo=TAIPEI),
+    end=datetime(2026, 12, 2, 17, 30, tzinfo=TAIPEI),
+    date_span="下週三",
+    stated_hours=8,
+    reason="家庭旅遊",
+    ambiguities=(),
+)
+BAD_JSON = '{"leave_type": "annual", "start": '
+
+
+class ScriptedTransport:
+    """依序回傳字串或丟出例外；腳本用完還被呼叫就丟 IndexError（代表多呼叫了一次）。"""
+
+    def __init__(self, *script: str | BaseException) -> None:
+        self.script = list(script)
+        self.payloads: list[dict] = []
+
+    def __call__(self, payload: dict) -> str:
+        self.payloads.append(copy.deepcopy(payload))
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+def make_parser(transport, **env_overrides: str) -> OpenAICompatParser:
+    config = load_config({**OPENAI_COMPAT_ENV, **env_overrides}).llm.openai_compat
+    return OpenAICompatParser(config, transport=transport)
+
+
+def user_input(payload: dict) -> dict:
+    """payload 裡第一則 user 訊息（請假原文那一則）的 JSON 內容。"""
+    first_user = next(m for m in payload["messages"] if m["role"] == "user")
+    return json.loads(first_user["content"])
+
+
+def test_llm_01_valid_json_returns_parsed_request():
+    transport = ScriptedTransport(VALID)
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert result == EXPECTED
+    assert len(transport.payloads) == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("2026-12-02T08:30:00", "2026-12-02T17:30:00"),
+        ("2026-12-02T00:30:00Z", "2026-12-02T09:30:00Z"),
+    ],
+    ids=["naive_is_taipei", "explicit_utc_kept"],
+)
+def test_llm_12_naive_datetime_treated_as_taipei(start: str, end: str):
+    transport = ScriptedTransport(json.dumps(llm_output(start=start, end=end)))
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    # 沒時區被當成 UTC 會變成台北 16:30；保留 naive 則和 aware 的值永遠不相等
+    assert result.start == datetime(2026, 12, 2, 8, 30, tzinfo=TAIPEI)
+    assert result.end == datetime(2026, 12, 2, 17, 30, tzinfo=TAIPEI)
+    assert result.start.utcoffset() is not None
+
+
+def test_llm_02_bad_json_repaired_in_two_calls():
+    transport = ScriptedTransport(BAD_JSON, VALID)
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert result == EXPECTED
+    assert len(transport.payloads) == 2
+    first, repair = transport.payloads
+    # repair 要讓 LLM 看到自己上次的壞輸出，不是把原 payload 原封不動重送
+    assert repair != first
+    assert BAD_JSON in json.dumps(repair, ensure_ascii=False)
+
+
+def test_llm_03_bad_json_twice_raises_bad_output():
+    transport = ScriptedTransport(BAD_JSON, BAD_JSON)
+
+    with pytest.raises(ParserBadOutput):
+        make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert len(transport.payloads) == 2
+
+
+def test_llm_04_timeout_then_retry_succeeds():
+    transport = ScriptedTransport(TimeoutError(), VALID)
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert result == EXPECTED
+    assert len(transport.payloads) == 2
+
+
+def test_llm_05_timeout_twice_raises_timeout():
+    transport = ScriptedTransport(TimeoutError(), TimeoutError())
+
+    with pytest.raises(ParserTimeout):
+        make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert len(transport.payloads) == 2
+
+
+def test_llm_05_mixed_failures_share_two_call_budget():
+    # 逾時與壞輸出共用 2 次的預算；最後一次是壞輸出 → ParserBadOutput
+    transport = ScriptedTransport(TimeoutError(), BAD_JSON)
+
+    with pytest.raises(ParserBadOutput):
+        make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert len(transport.payloads) == 2
+
+
+def test_llm_06_payload_has_taipei_submitted_at_and_timezone():
+    # UTC 11/24 01:00 = 台北 11/24 09:00；只送 UTC 或只送日期，LLM 算「明天」就可能差一天
+    transport = ScriptedTransport(VALID)
+
+    make_parser(transport).parse(TEXT, datetime(2026, 11, 24, 1, 0, tzinfo=UTC))
+
+    sent = user_input(transport.payloads[0])
+    assert sent["submitted_at"] == "2026-11-24T09:00:00+08:00"
+    assert sent["timezone"] == "Asia/Taipei"
+
+
+def test_llm_07_user_message_has_only_text_time_zone():
+    transport = ScriptedTransport(VALID)
+
+    make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    payload = transport.payloads[0]
+    assert user_input(payload) == {
+        "text": TEXT,
+        "submitted_at": "2026-11-24T09:00:00+08:00",
+        "timezone": "Asia/Taipei",
+    }
+    serialized = json.dumps(payload, ensure_ascii=False)
+    leaked = [e.id for e in EMPLOYEES if e.id in serialized]
+    assert leaked == []
+
+
+def test_llm_08_no_tools_in_any_payload():
+    # 含 repair 那一次：repair 路徑另外組 payload 時也不能帶 tools
+    transport = ScriptedTransport(BAD_JSON, VALID)
+
+    make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert len(transport.payloads) == 2
+    for payload in transport.payloads:
+        assert TOOL_KEYS & payload.keys() == set()
+
+
+def _without_reason() -> dict:
+    output = llm_output()
+    del output["reason"]
+    return output
+
+
+@pytest.mark.parametrize(
+    "bad_output",
+    [
+        llm_output(leave_type="vacation"),
+        llm_output(stated_hours="3.5"),
+        llm_output(ambiguities="上午還是下午"),
+        llm_output(start="下週三早上"),
+        llm_output(approved=True),
+        _without_reason(),
+    ],
+    ids=[
+        "leave_type_not_in_enum",
+        "stated_hours_is_string",
+        "ambiguities_not_list",
+        "start_not_iso",
+        "extra_approved_field",
+        "missing_reason",
+    ],
+)
+def test_llm_09_schema_violation_goes_to_repair(bad_output: dict):
+    transport = ScriptedTransport(json.dumps(bad_output, ensure_ascii=False), VALID)
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert result == EXPECTED
+    assert len(transport.payloads) == 2
+
+
+def test_scale_02_at_most_two_llm_calls_in_flight():
+    inflight = 0
+    peak = 0
+    lock = threading.Lock()
+    entered = threading.Semaphore(0)
+    gate = threading.Event()
+
+    def blocking_transport(payload: dict) -> str:
+        nonlocal inflight, peak
+        with lock:
+            inflight += 1
+            peak = max(peak, inflight)
+        entered.release()
+        try:
+            assert gate.wait(timeout=5), "測試沒有放行"
+        finally:
+            with lock:
+                inflight -= 1
+        return VALID
+
+    parser = make_parser(blocking_transport, LLM_MAX_CONCURRENCY="2")
+    results: list[ParsedRequest] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            results.append(parser.parse(TEXT, SUBMITTED_AT))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    try:
+        for thread in threads:
+            thread.start()
+        assert entered.acquire(timeout=2), "第 1 個呼叫沒有開始"
+        assert entered.acquire(timeout=2), "第 2 個呼叫沒有開始（並發上限被當成 1）"
+        assert not entered.acquire(timeout=0.2), "前 2 個還沒結束，第 3 個呼叫就開始了"
+    finally:
+        gate.set()
+        for thread in threads:
+            thread.join(timeout=5)
+
+    assert errors == []
+    assert results == [EXPECTED] * 5
+    assert peak == 2
