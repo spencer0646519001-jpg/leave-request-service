@@ -107,3 +107,10 @@ def test_date_17_range_end_mismatch():
     parsed = ParsedRequest(date_span="12/4 到 12/7", start=at(12, 4, 8, 30), end=at(12, 8, 17, 30))
 
     assert ReasonCode.DATE_MISMATCH in validate_dates(parsed, SUBMITTED_1124)
+
+
+def test_date_18_missing_dates_still_checks_span():
+    reasons = validate_dates(ParsedRequest(date_span="月底"), SUBMITTED_1124)
+
+    assert ReasonCode.PARSE_NO_DATE in reasons
+    assert ReasonCode.DATE_UNVERIFIED in reasons
