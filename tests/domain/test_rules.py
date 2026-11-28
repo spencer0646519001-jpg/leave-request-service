@@ -109,6 +109,17 @@ def test_bal_06_missing_balance_row_raises():
         )
 
 
+def test_bal_06_missing_balance_row_raises_even_without_hours():
+    with pytest.raises(MissingBalanceError):
+        check_rules(
+            ParsedRequest(leave_type=LeaveType.ANNUAL, date_span="月底"),
+            SUBMITTED_1124,
+            None,
+            employee("E001"),
+            None,
+        )
+
+
 def test_rule_01_annual_next_calendar_day_passes():
     findings = run(
         "E001",
