@@ -23,8 +23,19 @@ class LLMProvider(StrEnum):
 
 
 @dataclass(frozen=True)
+class OpenAICompatConfig:
+    base_url: str
+    model: str
+    api_key: str
+    timeout_seconds: float
+    max_concurrency: int
+
+
+@dataclass(frozen=True)
 class LLMConfig:
     provider: LLMProvider
+    openai_compat: OpenAICompatConfig | None = None
+    """provider 為 openai_compat 時一定有值；fake 時為 None。"""
 
 
 @dataclass(frozen=True)
@@ -42,10 +53,45 @@ def load_config(env: Mapping[str, str] | None = None) -> AppConfig:
     except ValueError:
         allowed = ", ".join(p.value for p in LLMProvider)
         raise ConfigError(f"LLM_PROVIDER 必須是 {allowed} 其中之一，目前是 {raw!r}") from None
+    openai_compat = _openai_compat(env) if provider is LLMProvider.OPENAI_COMPAT else None
     return AppConfig(
-        llm=LLMConfig(provider=provider),
+        llm=LLMConfig(provider=provider, openai_compat=openai_compat),
         decision_mode=_decision_mode(env.get("DECISION_MODE")),
         leave_unit_minutes=_leave_unit_minutes(env.get("LEAVE_UNIT_MINUTES")),
+    )
+
+
+def _openai_compat(env: Mapping[str, str]) -> OpenAICompatConfig:
+    """LLM-10：全部必填，沒有預設值（包含金鑰）。"""
+
+    def required(name: str) -> str:
+        value = env.get(name)
+        if not value:
+            raise ConfigError(f"LLM_PROVIDER=openai_compat 時必須設定 {name}")
+        return value
+
+    timeout_raw = required("LLM_TIMEOUT_SECONDS")
+    try:
+        timeout = float(timeout_raw)
+    except ValueError:
+        timeout = 0.0
+    if not timeout > 0:
+        raise ConfigError(f"LLM_TIMEOUT_SECONDS 必須是正數，目前是 {timeout_raw!r}")
+
+    concurrency_raw = required("LLM_MAX_CONCURRENCY")
+    try:
+        concurrency = int(concurrency_raw)
+    except ValueError:
+        concurrency = 0
+    if concurrency <= 0:
+        raise ConfigError(f"LLM_MAX_CONCURRENCY 必須是正整數，目前是 {concurrency_raw!r}")
+
+    return OpenAICompatConfig(
+        base_url=required("LLM_BASE_URL"),
+        model=required("LLM_MODEL"),
+        api_key=required("LLM_API_KEY"),
+        timeout_seconds=timeout,
+        max_concurrency=concurrency,
     )
 
 

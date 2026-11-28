@@ -37,3 +37,10 @@
 - **為什麼不對**：真實流程可能需要當班主管確認系統的建議；最小請假單位（1 分鐘、半小時…）是公司政策。兩者都還在詢問出題主管，不該先寫死。
 - **我改成**：新增設定值 `DECISION_MODE`（auto／recommend）與 `LEAVE_UNIT_MINUTES`，預設照目前 spec，收到回覆只改 `.env`。
 - **結果**：spec §5 新增設定值說明與 CFG-01～03。
+
+## 2026-11-28／M5：LLM 回傳沒有時區的時間
+
+- **AI 原本的做法**：`start`／`end` 沒有時區（例 `2026-12-02T08:30:00`）時當成壞輸出，走 repair，理由是「程式不自己推斷，模糊就轉人工」。
+- **為什麼不對**：（待 Spencer 補）
+- **我改成**：沒有時區視為台北時間（§4.1 已規定 `start`／`end` 是 Asia/Taipei）。
+- **結果**：spec 新增 LLM-12。之後 Codex review 抓到「有明確 offset 照原值」會讓 UTC 的整天假只算 60 分鐘，於是補上：有 offset 就換算成台北時間的同一瞬間（`test_llm_12_explicit_offset_converted_to_taipei`）。

@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from app.domain.dates import TAIPEI, validate_dates
+from app.domain.dates import validate_dates
 from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
 from app.domain.models import SYSTEM, LeaveRequest, Minutes, ParsedRequest, Status
@@ -18,7 +18,7 @@ from app.domain.work_calendar import working_minutes
 from app.ports.clock import Clock
 from app.ports.directory import Directory
 from app.ports.holidays import HolidayCalendar
-from app.ports.parser import LeaveParser
+from app.ports.parser import LeaveParser, ParserBadOutput, ParserTimeout
 from app.ports.repositories import BalanceRepository, LeaveRequestRepository
 
 _STATUS = {
@@ -74,9 +74,12 @@ class SubmitLeaveRequest:
         )
 
         try:
-            parsed = self._parser.parse(text, submitted_at.astimezone(TAIPEI).date())
+            parsed = self._parser.parse(text, submitted_at)
+        except ParserTimeout:
+            return self._record(draft, decide([ReasonCode.LLM_TIMEOUT]))
+        except ParserBadOutput:
+            return self._record(draft, decide([ReasonCode.LLM_BAD_OUTPUT]))
         except Exception:
-            # M5 再把 ParserTimeout／ParserBadOutput 對應到 LLM_TIMEOUT／LLM_BAD_OUTPUT
             return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
         draft = replace(draft, parsed=parsed)
 
