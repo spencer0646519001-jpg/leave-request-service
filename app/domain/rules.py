@@ -1,0 +1,67 @@
+"""餘額與規則（spec §5）：回報所有違反的規則；准駁由決策層（M4）決定。
+
+日期相關的 reason（含 DATE_IN_PAST）由 dates.validate_dates 產生，這裡不重複。
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from app.domain.dates import TAIPEI
+from app.domain.errors import MissingBalanceError
+from app.domain.models import Balance, Employee, LeaveType, Minutes, ParsedRequest
+from app.domain.reason_codes import ReasonCode
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: ReasonCode
+    message: str = ""
+
+
+def check_rules(
+    parsed: ParsedRequest,
+    submitted_at: datetime,
+    computed_minutes: Minutes | None,
+    employee: Employee | None,
+    balance: Balance | None,
+) -> tuple[Finding, ...]:
+    """缺少的欄位（假別、日期、時數）對應的規則略過；那些情況由解析與日期驗證回報。"""
+    findings: list[Finding] = []
+
+    if employee is None:
+        findings.append(Finding(ReasonCode.UNKNOWN_EMPLOYEE))
+    elif parsed.leave_type is not None and computed_minutes is not None:
+        if balance is None:
+            raise MissingBalanceError(employee.id, parsed.leave_type)
+        shortfall = computed_minutes - balance.available_minutes
+        if shortfall > 0:
+            findings.append(
+                Finding(
+                    ReasonCode.INSUFFICIENT_BALANCE,
+                    f"可用餘額不足，差 {_format_hours(shortfall)} 小時",
+                )
+            )
+
+    if parsed.leave_type is LeaveType.ANNUAL and parsed.start is not None:
+        start_day = parsed.start.astimezone(TAIPEI).date()
+        if start_day <= submitted_at.astimezone(TAIPEI).date():
+            findings.append(Finding(ReasonCode.ANNUAL_NOTICE_VIOLATION, "特休需提前 1 天申請"))
+
+    if computed_minutes is not None:
+        if computed_minutes == 0:
+            findings.append(Finding(ReasonCode.ZERO_HOURS, "申請區間內沒有工作時數"))
+        if parsed.stated_hours is not None and parsed.stated_hours * 60 != computed_minutes:
+            findings.append(
+                Finding(
+                    ReasonCode.HOURS_MISMATCH,
+                    f"填寫 {_format_hours(parsed.stated_hours * 60)} 小時，"
+                    f"依起訖計算為 {_format_hours(computed_minutes)} 小時",
+                )
+            )
+
+    return tuple(findings)
+
+
+def _format_hours(minutes: float) -> str:
+    """分鐘 → 小時字串，去掉多餘的小數位：240 → "4"、90 → "1.5"。"""
+    return f"{round(minutes / 60, 2):g}"
