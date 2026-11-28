@@ -383,6 +383,8 @@ TAMPERING = {
     " WHERE employee_id = 'E002' AND leave_type = 'annual'",
     "申請人預留的分鐘數不對": "UPDATE balances SET reserved_minutes = 60"
     " WHERE employee_id = 'E001' AND leave_type = 'annual'",
+    "申請人其他假別的餘額被改": "UPDATE balances SET reserved_minutes = 60"
+    " WHERE employee_id = 'E001' AND leave_type = 'sick'",
     "原文沒有原樣存入": "UPDATE leave_requests SET text = 'x'",
     "多出一筆申請": "INSERT INTO leave_requests"
     " (id, employee_id, submitted_at, text, status, decided_by)"
@@ -402,6 +404,19 @@ def test_eval_13_integrity_check_detects_tampering(tmp_path, sql):
         conn.execute(sql)
 
     assert check_integrity(path, eval_case, result) != ()
+
+
+def test_eval_13_exit_code_nonzero_when_integrity_fails(tmp_path, monkeypatch):
+    # 正確的流程不會弄壞資料庫，只能替換檢查函式來模擬「檢查發現問題」；
+    # 評估流程必須在執行時透過 eval.integrity 模組呼叫 check_integrity
+    cases_file = tmp_path / "safe.yaml"
+    _write_cases(cases_file, "APPROVE", [])  # 決策正確、沒有不安全核准
+    common = ["--cases-file", str(cases_file), "--layer", "attribution"]
+    out = ["--out-dir", str(tmp_path / "results")]
+    assert main([*common, *out]) == 0
+
+    monkeypatch.setattr("eval.integrity.check_integrity", lambda *_args: ("資料表被刪",))
+    assert main([*common, *out]) != 0
 
 
 def test_eval_13_runs_on_real_sqlite_and_dataset_stays_intact(tmp_path):
