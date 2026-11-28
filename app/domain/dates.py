@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from app.domain.models import ParsedRequest
 from app.domain.reason_codes import ReasonCode
+from app.domain.work_calendar import WORK_PERIODS
 
 TAIPEI = ZoneInfo("Asia/Taipei")
 
@@ -61,12 +62,20 @@ def validate_dates(parsed: ParsedRequest, submitted_at: datetime) -> tuple[Reaso
     end_day = parsed.end.astimezone(TAIPEI).date()
     if parsed.end <= parsed.start:
         reasons.append(ReasonCode.INVALID_RANGE)
+    if not (_in_working_hours(parsed.start) and _in_working_hours(parsed.end)):
+        reasons.append(ReasonCode.OUTSIDE_WORKING_HOURS)
     if start_day < today:
         reasons.append(ReasonCode.DATE_IN_PAST)
     if isinstance(resolved, DateRange) and resolved != DateRange(start=start_day, end=end_day):
         reasons.append(ReasonCode.DATE_MISMATCH)
 
     return tuple(reasons)
+
+
+def _in_working_hours(at: datetime) -> bool:
+    """台北時間落在任一上班時段內（含端點）。例：00:00 起訖會讓當天工時為 0（M7 評估 H06）。"""
+    clock = at.astimezone(TAIPEI).time()
+    return any(opens <= clock <= closes for opens, closes in WORK_PERIODS)
 
 
 def _resolve_single(text: str, today: date) -> date | ReasonCode:

@@ -23,16 +23,40 @@ from app.adapters.fakes.parser import FakeParser
 from app.bootstrap import build_parser
 from app.config import ConfigError, LLMProvider, load_config
 from app.domain.dates import TAIPEI
-from eval.dataset import CASES_DIR, load_cases
+from eval.dataset import CASES_DIR, DATASET_FILES, file_sha256, load_cases, verify_checksums
 from eval.metrics import evaluate
 from eval.report import regressions, to_json, to_markdown
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RESULTS_PREFIX = "eval/results/"
+
+
+class Refused(Exception):
+    """拒絕執行（exit 2）：sha 保護沒過或參數組合不允許。不會跑任何案例、不產生結果。"""
+
+
+def git_status_porcelain(cwd: Path = REPO_ROOT) -> str:
+    return subprocess.run(
+        ["git", "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        cwd=cwd,
+    ).stdout
 
 
 def dirty_paths(porcelain: str) -> list[str]:
     """EVAL-15：`git status --porcelain` 的輸出中，eval/results/ 以外有改動的路徑。"""
-    raise NotImplementedError
+    paths = []
+    for line in porcelain.splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].split(" -> ")[-1].strip('"')  # 改名時取新路徑
+        if not path.startswith(RESULTS_PREFIX):
+            paths.append(path)
+    return paths
 
 
 def main(
@@ -45,8 +69,11 @@ def main(
     """cases_dir、workspace_status（回傳 git status --porcelain）供測試注入。"""
     args = _parse_args(argv)
     env = os.environ if env is None else env
-    cases_file = args.cases_file or CASES_DIR / f"{args.split}.yaml"
-    split = args.split if args.cases_file is None else cases_file.stem
+    try:
+        cases_file, split, dataset_sha = _guard(args, cases_dir, workspace_status)
+    except Refused as exc:
+        print(f"拒絕執行：{exc}", file=sys.stderr)
+        return 2
     cases = load_cases(cases_file)
 
     if args.layer == "attribution":
@@ -75,6 +102,8 @@ def main(
         created_at=created.isoformat(),
         layer=args.layer,
         split=split,
+        dataset_sha256=dataset_sha,
+        final=args.final,
     )
     regressed = None
     if args.baseline is not None:
@@ -91,6 +120,66 @@ def main(
     sys.stdout.buffer.write(markdown.encode("utf-8"))
     print(f"結果：{out_dir / stem}.json", file=sys.stderr)
     return 0 if summary.gate_passed else 1
+
+
+def _guard(
+    args: argparse.Namespace,
+    cases_dir: Path,
+    workspace_status: Callable[[], str] | None,
+) -> tuple[Path, str, dict[str, str]]:
+    """EVAL-14～16。全部檢查都在跑任何案例、呼叫任何 LLM 之前。"""
+    llm = args.layer == "llm"
+    if args.cases_file is not None:
+        if llm:
+            raise Refused(
+                "--cases-file 只能搭配 --layer attribution（真實評估一律用受 sha 保護的資料集）"
+            )
+        return (
+            args.cases_file,
+            args.cases_file.stem,
+            {args.cases_file.name: file_sha256(args.cases_file)},
+        )
+
+    if llm and args.split == "test" and not args.final:
+        raise Refused("test 是 hold-out，調 prompt 期間只用 dev；最後要跑請加 --final")
+    if llm:
+        status = workspace_status or git_status_porcelain
+        try:
+            dirty = dirty_paths(status())
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise Refused(f"無法確認工作區狀態（{exc}）") from None
+        if dirty:
+            raise Refused(f"工作區有未 commit 的改動，結果會對不到 git sha：{', '.join(dirty)}")
+
+    mismatched = verify_checksums(cases_dir)
+    if mismatched:
+        raise Refused(
+            f"資料集與 {cases_dir / 'SHA256SUMS'} 不符：{', '.join(mismatched)}"
+            "（改資料集要同一個 commit 執行 uv run python -m eval.dataset）"
+        )
+    dataset_sha = {name: file_sha256(cases_dir / name) for name in DATASET_FILES}
+    if llm and args.split == "test":
+        _refuse_if_final_done(args.out_dir, dataset_sha["test.yaml"])
+    return cases_dir / f"{args.split}.yaml", args.split, dataset_sha
+
+
+def _refuse_if_final_done(out_dir: Path, test_sha: str) -> None:
+    for path in sorted(out_dir.glob("*.json")) if out_dir.exists() else []:
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            isinstance(previous, dict)
+            and previous.get("split") == "test"
+            and previous.get("layer") == "llm"
+            and previous.get("final") is True
+            and (previous.get("dataset_sha256") or {}).get("test.yaml") == test_sha
+        ):
+            raise Refused(
+                f"hold-out test.yaml（sha {test_sha[:12]}）已經跑過 final：{path.name}；"
+                "同一份 hold-out 只跑一次"
+            )
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:

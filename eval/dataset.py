@@ -1,5 +1,6 @@
 """評估案例：載入 eval/cases/*.yaml（欄位見 spec §8 M7）。"""
 
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -36,12 +37,39 @@ class EvalCase:
     gold_parse: ParsedRequest
 
 
+CHECKSUM_FILE = "SHA256SUMS"
+DATASET_FILES = ("dev.yaml", "test.yaml")
+"""SHA256SUMS 必須列出的資料集（EVAL-14）；格式同 `sha256sum`，可用 `sha256sum -c` 驗證。"""
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def verify_checksums(cases_dir: Path) -> tuple[str, ...]:
     """EVAL-14：比對 cases_dir/SHA256SUMS，回傳不符的檔名。
 
-    沒有 SHA256SUMS 時回傳 ("SHA256SUMS",)。
+    沒有 SHA256SUMS 時回傳 ("SHA256SUMS",)。清單漏列、檔案不見、內容不同都算不符。
     """
-    raise NotImplementedError
+    sums = cases_dir / CHECKSUM_FILE
+    if not sums.exists():
+        return (CHECKSUM_FILE,)
+    recorded: dict[str, str] = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        digest, _, name = line.strip().partition(" ")
+        if name:
+            recorded[name.strip().lstrip("*")] = digest.lower()
+    return tuple(
+        name
+        for name in DATASET_FILES
+        if not (cases_dir / name).exists() or recorded.get(name) != file_sha256(cases_dir / name)
+    )
+
+
+def write_checksums(cases_dir: Path = CASES_DIR) -> None:
+    """改完資料集後執行 `uv run python -m eval.dataset`，和資料集放在同一個 commit。"""
+    lines = [f"{file_sha256(cases_dir / name)}  {name}" for name in DATASET_FILES]
+    (cases_dir / CHECKSUM_FILE).write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
 
 
 def load_cases(path: Path) -> tuple[EvalCase, ...]:
@@ -89,3 +117,8 @@ def _datetime(raw: str, where: str) -> datetime:
 
 def _optional_datetime(raw: str | None, where: str) -> datetime | None:
     return None if raw is None else _datetime(raw, where)
+
+
+if __name__ == "__main__":
+    write_checksums()
+    print(f"已更新 {CASES_DIR / CHECKSUM_FILE}")

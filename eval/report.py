@@ -15,6 +15,8 @@ def to_json(
     created_at: str,
     layer: str | None = None,
     split: str | None = None,
+    dataset_sha256: dict[str, str] | None = None,
+    final: bool = False,
 ) -> dict[str, Any]:
     return {
         "git_sha": git_sha,
@@ -22,6 +24,8 @@ def to_json(
         "created_at": created_at,
         "layer": layer,
         "split": split,
+        "dataset_sha256": dataset_sha256,
+        "final": final,
         "gate_passed": summary.gate_passed,
         "agreement": _rate(summary.agreement),
         "agreement_by_category": {k: _rate(v) for k, v in summary.agreement_by_category.items()},
