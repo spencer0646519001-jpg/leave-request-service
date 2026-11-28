@@ -53,8 +53,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | M1 | 工作日曆與國定假日 | 1.0h |
 | M2 | 日期解析與驗證 | 1.0h |
 | M3 | 餘額與規則 | 0.75h |
+| M4b | 資料庫層防護（§6.5）、SQLite repositories（**在 M4 之前做**） | 0.5h |
 | M4 | 決策、fail-closed、餘額預留（樂觀鎖） | 1.0h |
-| M4b | 資料庫層防護（§6.5） | 0.5h |
 | M5 | LLM Parser adapter（最小權限） | 0.75h |
 | M6 | HTTP API、身分、權限、冪等、審核、待審清單 | 1.75h |
 | M7 | 評估集 | 1.5h |
@@ -263,7 +263,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 - INFO 等級 log 不記錄請假原文。
 
 ### 6.4 並發與冪等
-- **預留餘額（樂觀鎖）**：讀取餘額與 `version` → 計算可用 → `UPDATE ... SET reserved = reserved + h, version = version + 1 WHERE employee_id = ? AND leave_type = ? AND version = ?`。影響 0 列 → 重試 1 次 → 仍失敗 → `CONCURRENT_UPDATE`。申請狀態更新與預留在**同一交易**。
+- **預留餘額（樂觀鎖）**：讀取餘額與 `version` → 計算可用 → `UPDATE ... SET reserved = reserved + h, version = version + 1 WHERE employee_id = ? AND leave_type = ? AND version = ?`。影響 0 列 → 重試 1 次 → 仍失敗 → `CONCURRENT_UPDATE`。申請狀態更新與預留在**同一交易**：由 repository 的**單一方法**一次完成（「預留 + 寫入申請」），不拆成 `BalanceRepository.reserve` 與 `LeaveRequestRepository.update` 兩次呼叫；送出時的自動核准與人工核准（§6.4 審核）都走這個方法。方法名稱與簽名在 M4 計畫中與 Spencer 定案。
 - **審核**：`POST /leave-requests/{id}/review` 必須帶 `version`；`UPDATE ... WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'`；影響 0 列 → 409。人工核准同樣走預留流程。
 - **冪等**：`POST /leave-requests` 必須帶 `Idempotency-Key` header。同一使用者、同一 key 重送 → 回傳第一次的結果，不重新呼叫 LLM、不重複預留。同 key 但內容不同 → 422。
 
@@ -436,7 +436,9 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CONC-04 | 預留交易中途拋錯 | 回滾，`reserved` 不變，申請不為 APPROVED |
 | DEC-09 `[B]` | 每次決策 | 寫入 AuditLog |
 
-### M4b 資料庫層防護 `DB`（0.5h）
+### M4b 資料庫層防護 `DB`（0.5h，**在 M4 之前做**）
+
+> 順序調整理由：M4 的 CONC-01／CONC-04 要在 SQLite 檔案 DB 上測並發與回滾，所以先建 `adapters/sqlite/`（連線、schema、trigger、交易、`SqliteBalanceRepo`、`SqliteRequestRepo`，實作 M0 既有的 ports）。M4 新增的「預留 + 寫入申請」方法由 M4 補進 SQLite 與 in-memory 兩個 adapter。
 
 > 這些測試直接對 SQLite 執行原始 SQL，繞過應用程式邏輯，證明資料庫本身就會擋。
 
@@ -610,7 +612,7 @@ README 章節：
 |---|---|---|---|---|---|
 | 11/25（三） | 1.5–2h | M0、M1 | 1.75h | 0–0.25h | 1.75h |
 | 11/26（四） | 1.5–2h | M2、M3 | 1.75h | 0–0.25h | 3.5h |
-| 11/27（五） | 1.5–2h | M4、M4b | 1.5h | 0–0.5h | 5.0h |
+| 11/27（五） | 1.5–2h | M4b、M4 | 1.5h | 0–0.5h | 5.0h |
 | 11/28（六） | 3–4h | M5、M6、M9（前端） | 3.25h | 0.75h（以 4h 計） | 8.25h |
 | **11/29（日）** | 3–4h | **M7、M8 → 檢查點：可用作品（含前端）+ 評估完成 + README 含後續規劃** | 2.0h | **1–2h** | **10.25h** |
 | 11/30（一） | — | **整天緩衝**：補落後進度、最後檢查、交件 | — | 全部 | — |
