@@ -7,4 +7,6 @@ __pycache__/
 .pytest_tmp/
 .venv/
 eval/results/*.json
+eval/results/*.md
+# eval/results/final/ 是 hold-out 的 final 結果，要 commit（EVAL-16）
 .claude/codex-review/

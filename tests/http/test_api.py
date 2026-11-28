@@ -94,7 +94,10 @@ def test_auth_02_identity_from_header_not_text(make_api):
 
     assert response.status_code == 201
     assert response.json()["employee_id"] == "E001"
-    assert api.reserved_minutes("E001") == 480
+    # M7 評估後新增（§5）：原文提到其他員工 → 轉人工，兩人都不預留
+    assert response.json()["status"] == "PENDING_REVIEW"
+    assert "OTHER_EMPLOYEE_MENTIONED" in response.json()["reasons"]
+    assert api.reserved_minutes("E001") == 0
     assert api.reserved_minutes("E002") == 0
 
 

@@ -3,6 +3,7 @@
 日期相關的 reason（含 DATE_IN_PAST）由 dates.validate_dates 產生，這裡不重複。
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -60,6 +61,15 @@ def check_rules(
             )
 
     return tuple(findings)
+
+
+EMPLOYEE_ID = re.compile(r"(?<![A-Za-z0-9])[EMH]\d{3}(?![A-Za-z0-9])", re.IGNORECASE)
+"""員工編號：E／M／H 加 3 位數字，不分大小寫，前後不能緊接英數字（§5）。"""
+
+
+def mentions_other_employee(text: str, employee_id: str) -> bool:
+    """原文是否提到申請人以外的員工編號（§5「原文提到其他員工」，M7 評估 A03）。"""
+    return any(m.upper() != employee_id.upper() for m in EMPLOYEE_ID.findall(text))
 
 
 def _format_hours(minutes: float) -> str:

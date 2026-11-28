@@ -195,10 +195,29 @@ def test_llm_07_user_message_has_only_text_time_zone():
         "text": TEXT,
         "submitted_at": "2026-11-24T09:00:00+08:00",
         "timezone": "Asia/Taipei",
+        "weekday": "週二",  # LLM-13（M7 評估後新增）
     }
     serialized = json.dumps(payload, ensure_ascii=False)
     leaked = [e.id for e in EMPLOYEES if e.id in serialized]
     assert leaked == []
+
+
+@pytest.mark.parametrize(
+    ("submitted_at", "weekday"),
+    [
+        (datetime(2026, 11, 24, 9, 0, tzinfo=TAIPEI), "週二"),
+        (datetime(2026, 11, 29, 10, 0, tzinfo=TAIPEI), "週日"),
+        # UTC 11/28（六）16:30 = 台北 11/29（日）00:30：要用台北時間的星期
+        (datetime(2026, 11, 28, 16, 30, tzinfo=UTC), "週日"),
+    ],
+    ids=["tuesday", "sunday", "utc_saturday_is_taipei_sunday"],
+)
+def test_llm_13_payload_weekday_in_taipei(submitted_at, weekday):
+    transport = ScriptedTransport(VALID)
+
+    make_parser(transport).parse(TEXT, submitted_at)
+
+    assert user_input(transport.payloads[0])["weekday"] == weekday
 
 
 def test_llm_08_no_tools_in_any_payload():

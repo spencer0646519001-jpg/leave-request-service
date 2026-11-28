@@ -9,12 +9,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from app.application.errors import IdempotencyMismatch
-from app.domain.dates import validate_dates
+from app.domain.dates import text_date_reasons, validate_dates
 from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
 from app.domain.models import SYSTEM, LeaveRequest, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
-from app.domain.rules import check_rules
+from app.domain.rules import check_rules, mentions_other_employee
 from app.domain.work_calendar import working_minutes
 from app.ports.clock import Clock
 from app.ports.directory import Directory
@@ -107,7 +107,7 @@ class SubmitLeaveRequest:
 
         # 版本衝突時重讀餘額、重跑規則，但不重新呼叫 LLM
         for _ in range(_RESERVE_ATTEMPTS):
-            evaluation = self._evaluate(parsed, submitted_at, employee_id)
+            evaluation = self._evaluate(parsed, submitted_at, employee_id, text)
             draft = replace(draft, computed_minutes=evaluation.computed_minutes)
             if evaluation.decision.outcome is not Outcome.APPROVE:
                 return self._record(draft, evaluation.decision)
@@ -130,13 +130,16 @@ class SubmitLeaveRequest:
         return self._record(draft, decide([ReasonCode.CONCURRENT_UPDATE]))
 
     def _evaluate(
-        self, parsed: ParsedRequest, submitted_at: datetime, employee_id: str
+        self, parsed: ParsedRequest, submitted_at: datetime, employee_id: str, text: str
     ) -> _Evaluation:
         reasons: list[ReasonCode] = []
         computed: Minutes | None = None
         try:
             reasons += parse_reasons(parsed)
+            if mentions_other_employee(text, employee_id):
+                reasons.append(ReasonCode.OTHER_EMPLOYEE_MENTIONED)
             reasons += validate_dates(parsed, submitted_at)
+            reasons += text_date_reasons(text, parsed, submitted_at)
             if parsed.start is not None and parsed.end is not None and parsed.end > parsed.start:
                 computed = working_minutes(parsed.start, parsed.end, self._calendar)
             employee = self._directory.get_employee(employee_id)
