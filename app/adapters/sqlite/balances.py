@@ -1,12 +1,15 @@
 from contextlib import closing
 from pathlib import Path
 
-from app.adapters.sqlite.connection import connect, transaction
+from app.adapters.sqlite.connection import connect
 from app.domain.models import Balance, LeaveType, Minutes
 
 
 class SqliteBalanceRepo:
-    """每次操作開自己的連線，執行緒之間不共用連線。"""
+    """每次操作開自己的連線，執行緒之間不共用連線。
+
+    預留由 SqliteRequestRepo.approve_and_reserve 做。
+    """
 
     def __init__(self, path: Path | str) -> None:
         self._path = Path(path)
@@ -27,15 +30,3 @@ class SqliteBalanceRepo:
             reserved_minutes=Minutes(row["reserved_minutes"]),
             version=row["version"],
         )
-
-    def reserve(
-        self, employee_id: str, leave_type: LeaveType, minutes: Minutes, expected_version: int
-    ) -> bool:
-        with closing(connect(self._path)) as conn, transaction(conn):
-            cursor = conn.execute(
-                "UPDATE balances"
-                " SET reserved_minutes = reserved_minutes + ?, version = version + 1"
-                " WHERE employee_id = ? AND leave_type = ? AND version = ?",
-                (minutes, employee_id, leave_type.value, expected_version),
-            )
-            return cursor.rowcount == 1

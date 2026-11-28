@@ -1,0 +1,131 @@
+"""SubmitLeaveRequest（spec §3、§6.4、§8 M4）：解析 → 驗證 → 規則 → 決策 → 預留或寫入。
+
+fail-closed：任何階段拋例外都轉成轉人工（INTERNAL_ERROR 等），絕不核准、不預留。
+唯一的例外是寫入轉人工／駁回紀錄本身失敗：那時已無處記錄，直接往外拋（§8 M4 附註）。
+"""
+
+import uuid
+from dataclasses import dataclass, replace
+from datetime import datetime
+
+from app.domain.dates import TAIPEI, validate_dates
+from app.domain.decision import Decision, Outcome, decide, parse_reasons
+from app.domain.errors import CalendarUnavailableError
+from app.domain.models import SYSTEM, LeaveRequest, Minutes, ParsedRequest, Status
+from app.domain.reason_codes import ReasonCode
+from app.domain.rules import check_rules
+from app.domain.work_calendar import working_minutes
+from app.ports.clock import Clock
+from app.ports.directory import Directory
+from app.ports.holidays import HolidayCalendar
+from app.ports.parser import LeaveParser
+from app.ports.repositories import BalanceRepository, LeaveRequestRepository
+
+_STATUS = {
+    Outcome.APPROVE: Status.APPROVED,
+    Outcome.REJECT: Status.REJECTED,
+    Outcome.ESCALATE: Status.PENDING_REVIEW,
+}
+
+_RESERVE_ATTEMPTS = 2
+"""第一次 + 版本衝突後重試 1 次（§6.4）。"""
+
+
+@dataclass(frozen=True)
+class _Evaluation:
+    decision: Decision
+    computed_minutes: Minutes | None
+    balance_version: int | None
+    """預留要比對的餘額版本；沒查餘額（或查詢失敗）時為 None。"""
+
+
+class SubmitLeaveRequest:
+    def __init__(
+        self,
+        *,
+        parser: LeaveParser,
+        calendar: HolidayCalendar,
+        directory: Directory,
+        balances: BalanceRepository,
+        requests: LeaveRequestRepository,
+        clock: Clock,
+    ) -> None:
+        self._parser = parser
+        self._calendar = calendar
+        self._directory = directory
+        self._balances = balances
+        self._requests = requests
+        self._clock = clock
+
+    def execute(self, employee_id: str, text: str, idempotency_key: str | None) -> LeaveRequest:
+        submitted_at = self._clock.now()
+        draft = LeaveRequest(
+            id=str(uuid.uuid4()),
+            employee_id=employee_id,
+            submitted_at=submitted_at,
+            text=text,
+            parsed=None,
+            computed_minutes=None,
+            status=Status.PENDING_REVIEW,
+            reasons=(),
+            decided_by=SYSTEM,
+            idempotency_key=idempotency_key,
+            version=0,
+        )
+
+        try:
+            parsed = self._parser.parse(text, submitted_at.astimezone(TAIPEI).date())
+        except Exception:
+            # M5 再把 ParserTimeout／ParserBadOutput 對應到 LLM_TIMEOUT／LLM_BAD_OUTPUT
+            return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
+        draft = replace(draft, parsed=parsed)
+
+        # 版本衝突時重讀餘額、重跑規則，但不重新呼叫 LLM
+        for _ in range(_RESERVE_ATTEMPTS):
+            evaluation = self._evaluate(parsed, submitted_at, employee_id)
+            draft = replace(draft, computed_minutes=evaluation.computed_minutes)
+            if evaluation.decision.outcome is not Outcome.APPROVE:
+                return self._record(draft, evaluation.decision)
+            if evaluation.balance_version is None:
+                # 規則保證核准時一定查到餘額；萬一沒有，寧可轉人工也不核准
+                return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
+            approved = replace(draft, status=Status.APPROVED)
+            try:
+                reserved = self._requests.approve_and_reserve(
+                    approved,
+                    balance_version=evaluation.balance_version,
+                    expected_request_version=None,
+                )
+            except Exception:
+                return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
+            if reserved:
+                return approved
+        return self._record(draft, decide([ReasonCode.CONCURRENT_UPDATE]))
+
+    def _evaluate(
+        self, parsed: ParsedRequest, submitted_at: datetime, employee_id: str
+    ) -> _Evaluation:
+        reasons: list[ReasonCode] = []
+        computed: Minutes | None = None
+        try:
+            reasons += parse_reasons(parsed)
+            reasons += validate_dates(parsed, submitted_at)
+            if parsed.start is not None and parsed.end is not None and parsed.end > parsed.start:
+                computed = working_minutes(parsed.start, parsed.end, self._calendar)
+            employee = self._directory.get_employee(employee_id)
+            balance = None
+            if employee is not None and parsed.leave_type is not None:
+                balance = self._balances.get(employee_id, parsed.leave_type)
+            findings = check_rules(parsed, submitted_at, computed, employee, balance)
+        except CalendarUnavailableError as exc:
+            return _Evaluation(decide([*reasons, exc.reason]), computed, None)
+        except Exception:
+            return _Evaluation(decide([*reasons, ReasonCode.INTERNAL_ERROR]), computed, None)
+
+        decision = decide([*reasons, *(f.code for f in findings)])
+        return _Evaluation(decision, computed, None if balance is None else balance.version)
+
+    def _record(self, draft: LeaveRequest, decision: Decision) -> LeaveRequest:
+        request = replace(draft, status=_STATUS[decision.outcome], reasons=decision.reasons)
+        self._requests.add(request)
+        return request

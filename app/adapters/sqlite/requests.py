@@ -17,25 +17,7 @@ class SqliteRequestRepo:
 
     def add(self, request: LeaveRequest) -> None:
         with closing(connect(self._path)) as conn, transaction(conn):
-            conn.execute(
-                "INSERT INTO leave_requests"
-                " (id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
-                " status, reasons_json, decided_by, idempotency_key, version)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    request.id,
-                    request.employee_id,
-                    request.submitted_at.isoformat(),
-                    request.text,
-                    _dump_parsed(request.parsed),
-                    request.computed_minutes,
-                    request.status.value,
-                    _dump_reasons(request.reasons),
-                    request.decided_by,
-                    request.idempotency_key,
-                    request.version,
-                ),
-            )
+            _insert(conn, request)
 
     def get(self, request_id: str) -> LeaveRequest | None:
         with closing(connect(self._path)) as conn:
@@ -76,6 +58,44 @@ class SqliteRequestRepo:
             )
             return cursor.rowcount == 1
 
+    def approve_and_reserve(
+        self, request: LeaveRequest, *, balance_version: int, expected_request_version: int | None
+    ) -> bool:
+        leave_type, minutes = request.reservation()
+        try:
+            with closing(connect(self._path)) as conn, transaction(conn):
+                reserved = conn.execute(
+                    "UPDATE balances"
+                    " SET reserved_minutes = reserved_minutes + ?, version = version + 1"
+                    " WHERE employee_id = ? AND leave_type = ? AND version = ?",
+                    (minutes, request.employee_id, leave_type.value, balance_version),
+                )
+                if reserved.rowcount != 1:
+                    raise _VersionConflict
+                if expected_request_version is None:
+                    _insert(conn, request)
+                    return True
+                approved = conn.execute(
+                    "UPDATE leave_requests"
+                    " SET parsed_json = ?, computed_minutes = ?, status = ?, reasons_json = ?,"
+                    " decided_by = ?, version = version + 1"
+                    " WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'",
+                    (
+                        _dump_parsed(request.parsed),
+                        request.computed_minutes,
+                        request.status.value,
+                        _dump_reasons(request.reasons),
+                        request.decided_by,
+                        request.id,
+                        expected_request_version,
+                    ),
+                )
+                if approved.rowcount != 1:
+                    raise _VersionConflict
+                return True
+        except _VersionConflict:
+            return False  # transaction() 已經 ROLLBACK
+
     def list_pending(self) -> list[LeaveRequest]:
         with closing(connect(self._path)) as conn:
             rows = conn.execute(
@@ -85,6 +105,32 @@ class SqliteRequestRepo:
             ).fetchall()
         # submitted_at 可能帶不同時區，用 datetime 排序，不用字串排序
         return sorted((_to_request(r) for r in rows), key=lambda r: r.submitted_at)
+
+
+class _VersionConflict(Exception):
+    """樂觀鎖影響 0 列：拋出來讓 transaction() 回滾，再在外層轉成 False。"""
+
+
+def _insert(conn: sqlite3.Connection, request: LeaveRequest) -> None:
+    conn.execute(
+        "INSERT INTO leave_requests"
+        " (id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
+        " status, reasons_json, decided_by, idempotency_key, version)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            request.id,
+            request.employee_id,
+            request.submitted_at.isoformat(),
+            request.text,
+            _dump_parsed(request.parsed),
+            request.computed_minutes,
+            request.status.value,
+            _dump_reasons(request.reasons),
+            request.decided_by,
+            request.idempotency_key,
+            request.version,
+        ),
+    )
 
 
 def _to_request(row: sqlite3.Row) -> LeaveRequest:
