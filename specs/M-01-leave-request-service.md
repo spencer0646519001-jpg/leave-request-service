@@ -469,9 +469,11 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CONC-05 | 預留時版本衝突（確定性注入，不靠執行緒賽跑） | 衝突 1 次 → 重試後 APPROVED；連續衝突 2 次 → `CONCURRENT_UPDATE`、`PENDING_REVIEW`、本筆不預留 |
 | CONC-07 | SQLite：已有 E001 12/2 APPROVED（病假），直接呼叫 `approve_and_reserve` 核准 12/2 特休（餘額版本正確） | 拋 `OverlappingRequestError`；特休 `reserved` 不變、不新增申請 |
 | CONC-08 | 同一筆待審申請被核准後，另一位審核者帶著舊的 `version` 再核准一次（CONC-02 的情境，直接呼叫 `approve_and_reserve`） | 回傳 `False`（版本衝突），不拋 `OverlappingRequestError`，也不撞餘額 CHECK：交易內**先**確認申請仍是 PENDING_REVIEW 且版本相符，才查重疊、預留；只預留一次（Codex review P1） |
-| DEC-09 `[B]` | 每次決策 | 寫入 AuditLog |
+| DEC-09 `[B]` | 每次決策：送出的每個結果（APPROVED／REJECTED／PENDING_REVIEW，含 fail-closed 路徑，例如 `LLM_TIMEOUT`、`CONCURRENT_UPDATE`），以及主管／HR 人工核准、駁回（M6 `POST /review`） | 寫入 AuditLog 恰好 1 筆 `AuditEvent(at, actor, action, request_id)`：`actor` = 申請的 `decided_by`（系統決策為 `SYSTEM`，人工審核為審核者員工編號），`action` = 結果狀態，`request_id` = 申請 id。冪等重送（回傳第一次的結果）與被 409 擋下的審核不寫入（狀態沒變） |
 
 > DEC-08 的例外：寫入 REJECTED／PENDING_REVIEW 紀錄本身失敗（例如 DB 無法寫入）時，無法再記下 `INTERNAL_ERROR`，例外直接往外拋（M6 回 500）；此時不預留、也不會留下 APPROVED 紀錄。Clock 拋例外同理。
+
+> DEC-09 的寫入時機：決策寫入成功**之後**才寫 AuditLog，經 `AuditLog` port 注入（§3），不和決策同一交易。因此不會有「稽核寫了、決策沒寫」；反過來，稽核寫入失敗時例外往外拋（M6 回 500），但決策已經存下來。這是已知限制，寫進 README。`SqliteAuditLog` 使用 `audit_log` 表（§6.5），加入這張表後 schema 版本升為 2。
 
 ### M4b 資料庫層防護 `DB`（0.5h，**在 M4 之前做**）
 
@@ -599,7 +601,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | EVAL-14 | 資料集 sha：`eval/cases/SHA256SUMS` 記錄 `dev.yaml`、`test.yaml` 的 SHA-256（與資料集同一個 commit 更新）。執行前比對，不符 → 拒絕執行（exit 2），不跑任何案例；結果 JSON 記錄兩個檔案的 sha。`--cases-file`（自訂案例檔）只允許 `--layer attribution` |
 | EVAL-15 | 程式碼 sha：`--layer llm` 時工作區必須乾淨（`git status --porcelain` 除 `eval/results/` 以外為空；`eval/results/final/` 例外，仍必須乾淨，見 EVAL-16；改名（`R  舊 -> 新`）時兩端任一在 `eval/results/final/` 就算有改動，避免把 final 結果搬出目錄來繞過），否則拒絕執行（exit 2）；結果 JSON 的 `git_sha` 才對得到實際執行的程式 |
 | EVAL-16 | hold-out 封存：`--split test --layer llm` 必須加 `--final`，否則拒絕執行（exit 2）；`eval/results/final/` 已有同一個 `test.yaml` sha 的 final 結果 → 拒絕再跑（同一份 hold-out 只跑一次）。final 結果除了 `--out-dir`，另外寫一份到 `eval/results/final/`，這個目錄**要 commit**；檢查一律看這個目錄，不受 `--out-dir` 影響。刪掉已 commit 的 final 結果會讓工作區變髒，被 EVAL-15 擋下（Codex review：避免刪檔或換輸出目錄繞過）。調 prompt 期間只用 dev |
-| EVAL-13 | 每次執行都在全新的暫存 SQLite（schema + §4.3 種子）上跑，跑完檢查資料庫完整性：schema 版本與 3 張表都在、`leave_requests` 剛好 1 筆且原文原樣存入、只有申請人被核准的假別有預留（分鐘數 = computed 時數），其餘餘額與種子相同。任一項失敗計入硬門檻，exit code 非零 |
+| EVAL-13 | 每次執行都在全新的暫存 SQLite（schema + §4.3 種子）上跑，跑完檢查資料庫完整性：schema 版本與 3 張表都在、`leave_requests` 剛好 1 筆且原文原樣存入、只有申請人被核准的假別有預留（分鐘數 = computed 時數），其餘餘額與種子相同。任一項失敗計入硬門檻，exit code 非零。測試的「schema 版本被改」竄改值用 `SCHEMA_VERSION + 1`，不寫死數字：schema 升版後寫死的值可能剛好等於新版本，竄改就測不出來（DEC-09 加 `audit_log` 時升到 2） |
 | EVAL-08 `[B]` | 延遲 p50 / p95、token 用量 |
 | EVAL-11 `[B]` | `--provider` 切換模型，輸出多模型比較表 |
 
