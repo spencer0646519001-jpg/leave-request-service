@@ -15,6 +15,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# 暫存檔放專案內，不用系統 Temp（Windows 上 pytest-of-<user> 權限壞掉時 tmp_path 會全部 ERROR）。
+# 相對於執行 pytest 的目錄；pytest 每次執行會清空這個資料夾，不要放其他東西。
+addopts = ["--basetemp=.pytest_tmp"]
 
 [tool.ruff]
 target-version = "py312"
