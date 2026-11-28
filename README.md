@@ -14,7 +14,7 @@
 | M2 日期解析與驗證 | ✅ |
 | M3 餘額與規則 | ✅ |
 | M4 決策、fail-closed、餘額預留 | ⏳ |
-| M4b 資料庫層防護 | ⏳ |
+| M4b 資料庫層防護 | ✅ |
 | M5 LLM Parser | ⏳ |
 | M6 HTTP API、身分、權限、冪等、審核 | ⏳ |
 | M7 評估集 | ⏳ |
@@ -28,6 +28,7 @@
 ```bash
 uv sync
 cp .env.example .env   # LLM_PROVIDER 必填：fake 或 openai_compat
+DATABASE_PATH=leave.db uv run python -m scripts.seed   # 建立種子資料庫（已存在就拒絕覆寫）
 uv run pytest
 ```
 
@@ -108,7 +109,23 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
 
 ## 安全設計
 
-（隨 M4–M6 補上）
+### 資料庫層防護（SQLite，`app/adapters/sqlite/`）
+
+應用程式是第一道防線，資料庫是最後一道：就算程式有 bug，資料庫也拒絕寫入不合法的資料。這些都有測試直接下原始 SQL 驗證（DB-01～14）。
+
+- **每條連線**：`foreign_keys = ON`（SQLite 預設是關的）、`journal_mode = WAL`（讀寫可同時進行）、`busy_timeout = 5000`、`synchronous = NORMAL`。
+- **Schema 約束**（`schema.sql`，STRICT 表，型別不符直接拒絕）：
+  - `reserved_minutes <= balance_minutes`：資料庫本身拒絕超額預留。
+  - `UNIQUE(employee_id, idempotency_key)`：重複申請在資料庫層就擋下。
+  - 角色、假別、狀態都有 `CHECK IN (...)`；分鐘數不得為負；外鍵指向員工表。
+- **狀態轉移 trigger**：只允許 `PENDING_REVIEW → APPROVED / REJECTED`，其他改狀態的 UPDATE 一律中止。寫回同一個狀態不算轉移。
+- **交易**：寫入一律 `BEGIN IMMEDIATE`（一開始就拿寫入鎖），成功 commit、任何例外 rollback。
+- **查詢安全**：只用 `?` 參數化查詢；AST 測試（DB-09）確保 `execute` 的 SQL 都是字串常數，不能用 f-string、`%`、`.format()` 或字串相加組出來。
+- **存取邊界**：整個 `app/` 只有 `adapters/sqlite/` 可以 import `sqlite3`（DB-10）；GET 端點用唯讀連線（`mode=ro`）。
+- **檔案**：路徑由 `DATABASE_PATH` 設定；資料庫檔不進 git；POSIX 上建立時權限 `0600`。`PRAGMA user_version` 記錄 schema 版本，版本不符時拒絕啟動。
+- **儲存單位**：時數一律存整數分鐘（1.5h 存 90），API 與畫面才換成小時。
+
+（身分、權限、LLM 最小權限、並發、冪等隨 M4–M6 補上）
 
 ## 規模考量：2,000 筆／天
 

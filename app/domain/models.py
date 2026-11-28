@@ -9,6 +9,19 @@ from app.domain.reason_codes import ReasonCode
 
 Minutes = NewType("Minutes", int)
 
+
+def hours_to_minutes(hours: float) -> Minutes:
+    """小時 → 分鐘。不是整數分鐘時直接報錯，不默默四捨五入。"""
+    minutes = hours * 60
+    if not float(minutes).is_integer():
+        raise ValueError(f"{hours} 小時不是整數分鐘")
+    return Minutes(int(minutes))
+
+
+def minutes_to_hours(minutes: Minutes) -> float:
+    return minutes / 60
+
+
 SYSTEM = "SYSTEM"
 """LeaveRequest.decided_by：由系統自動決定時的值；否則為審核者的員工 id。"""
 

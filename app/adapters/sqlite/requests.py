@@ -1,0 +1,141 @@
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+from app.adapters.sqlite.connection import connect, transaction
+from app.domain.models import LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
+from app.domain.reason_codes import ReasonCode
+
+
+class SqliteRequestRepo:
+    """每次操作開自己的連線，執行緒之間不共用連線。"""
+
+    def __init__(self, path: Path | str) -> None:
+        self._path = Path(path)
+
+    def add(self, request: LeaveRequest) -> None:
+        with closing(connect(self._path)) as conn, transaction(conn):
+            conn.execute(
+                "INSERT INTO leave_requests"
+                " (id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
+                " status, reasons_json, decided_by, idempotency_key, version)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    request.id,
+                    request.employee_id,
+                    request.submitted_at.isoformat(),
+                    request.text,
+                    _dump_parsed(request.parsed),
+                    request.computed_minutes,
+                    request.status.value,
+                    _dump_reasons(request.reasons),
+                    request.decided_by,
+                    request.idempotency_key,
+                    request.version,
+                ),
+            )
+
+    def get(self, request_id: str) -> LeaveRequest | None:
+        with closing(connect(self._path)) as conn:
+            row = conn.execute(
+                "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
+                " status, reasons_json, decided_by, idempotency_key, version"
+                " FROM leave_requests WHERE id = ?",
+                (request_id,),
+            ).fetchone()
+        return None if row is None else _to_request(row)
+
+    def find_by_idempotency_key(self, employee_id: str, key: str) -> LeaveRequest | None:
+        with closing(connect(self._path)) as conn:
+            row = conn.execute(
+                "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
+                " status, reasons_json, decided_by, idempotency_key, version"
+                " FROM leave_requests WHERE employee_id = ? AND idempotency_key = ?",
+                (employee_id, key),
+            ).fetchone()
+        return None if row is None else _to_request(row)
+
+    def update(self, request: LeaveRequest, expected_version: int) -> bool:
+        with closing(connect(self._path)) as conn, transaction(conn):
+            cursor = conn.execute(
+                "UPDATE leave_requests"
+                " SET parsed_json = ?, computed_minutes = ?, status = ?, reasons_json = ?,"
+                " decided_by = ?, version = version + 1"
+                " WHERE id = ? AND version = ?",
+                (
+                    _dump_parsed(request.parsed),
+                    request.computed_minutes,
+                    request.status.value,
+                    _dump_reasons(request.reasons),
+                    request.decided_by,
+                    request.id,
+                    expected_version,
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def list_pending(self) -> list[LeaveRequest]:
+        with closing(connect(self._path)) as conn:
+            rows = conn.execute(
+                "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
+                " status, reasons_json, decided_by, idempotency_key, version"
+                " FROM leave_requests WHERE status = 'PENDING_REVIEW'"
+            ).fetchall()
+        # submitted_at 可能帶不同時區，用 datetime 排序，不用字串排序
+        return sorted((_to_request(r) for r in rows), key=lambda r: r.submitted_at)
+
+
+def _to_request(row: sqlite3.Row) -> LeaveRequest:
+    return LeaveRequest(
+        id=row["id"],
+        employee_id=row["employee_id"],
+        submitted_at=datetime.fromisoformat(row["submitted_at"]),
+        text=row["text"],
+        parsed=_load_parsed(row["parsed_json"]),
+        computed_minutes=None
+        if row["computed_minutes"] is None
+        else Minutes(row["computed_minutes"]),
+        status=Status(row["status"]),
+        reasons=tuple(ReasonCode(code) for code in json.loads(row["reasons_json"])),
+        decided_by=row["decided_by"],
+        idempotency_key=row["idempotency_key"],
+        version=row["version"],
+    )
+
+
+def _dump_reasons(reasons: tuple[ReasonCode, ...]) -> str:
+    return json.dumps([code.value for code in reasons])
+
+
+def _dump_parsed(parsed: ParsedRequest | None) -> str | None:
+    if parsed is None:
+        return None
+    return json.dumps(
+        {
+            "leave_type": parsed.leave_type.value if parsed.leave_type else None,
+            "start": parsed.start.isoformat() if parsed.start else None,
+            "end": parsed.end.isoformat() if parsed.end else None,
+            "date_span": parsed.date_span,
+            "stated_hours": parsed.stated_hours,
+            "reason": parsed.reason,
+            "ambiguities": list(parsed.ambiguities),
+        },
+        ensure_ascii=False,
+    )
+
+
+def _load_parsed(raw: str | None) -> ParsedRequest | None:
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    return ParsedRequest(
+        leave_type=LeaveType(data["leave_type"]) if data["leave_type"] else None,
+        start=datetime.fromisoformat(data["start"]) if data["start"] else None,
+        end=datetime.fromisoformat(data["end"]) if data["end"] else None,
+        date_span=data["date_span"],
+        stated_hours=data["stated_hours"],
+        reason=data["reason"],
+        ambiguities=tuple(data["ambiguities"]),
+    )
