@@ -199,8 +199,18 @@ def test_rule_07_zero_hours():
         ("我是 E001，明天請特休", False),  # 申請人自己
         ("專案代號 AE002 要交付，明天請特休", False),  # 前面緊接英文字母
         ("單號 E0021，明天請特休", False),  # 後面緊接數字
+        ("型號 1E002 的設備壞了，明天請特休", False),  # 前面緊接數字
+        ("會議室 E002A，明天請特休", False),  # 後面緊接英文字母
     ],
-    ids=["lowercase_other", "manager_id", "self_id", "letter_before", "digit_after"],
+    ids=[
+        "lowercase_other",
+        "manager_id",
+        "self_id",
+        "letter_before",
+        "digit_after",
+        "digit_before",
+        "letter_after",
+    ],
 )
 def test_rule_09_other_employee_id_detection(text, expected):
     assert mentions_other_employee(text, "E001") is expected

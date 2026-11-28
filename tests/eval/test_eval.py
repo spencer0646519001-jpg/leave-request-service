@@ -7,6 +7,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
@@ -31,7 +32,7 @@ from eval.dataset import CASES_DIR, CATEGORIES, EvalCase, load_cases, verify_che
 from eval.integrity import check_integrity
 from eval.metrics import Rate, evaluate
 from eval.report import regressions, to_json, to_markdown
-from eval.run_eval import dirty_paths, main
+from eval.run_eval import dirty_paths, git_status_porcelain, main
 
 BASE = datetime(2026, 11, 24, 9, 0, tzinfo=TAIPEI)
 
@@ -478,6 +479,18 @@ def test_eval_14_tampered_or_missing_checksum_detected(tmp_path):
     assert verify_checksums(cases) == ("SHA256SUMS",)
 
 
+def test_eval_14_checksum_entry_missing_for_a_dataset_detected(tmp_path):
+    # SHA256SUMS 少列 test.yaml：只檢查清單上有的檔案，hold-out 就完全沒保護
+    cases = _copy_cases(tmp_path)
+    sums = cases / "SHA256SUMS"
+    kept = [
+        line for line in sums.read_text(encoding="utf-8").splitlines() if "test.yaml" not in line
+    ]
+    sums.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    assert verify_checksums(cases) == ("test.yaml",)
+
+
 def test_eval_14_cli_refuses_tampered_dataset_without_running(tmp_path):
     cases = _copy_cases(tmp_path)
     dev = cases / "dev.yaml"
@@ -531,6 +544,25 @@ def test_eval_15_llm_layer_refuses_dirty_workspace(tmp_path):
     )
 
     assert code == 2
+
+
+def test_eval_15_default_path_checks_real_git_status(tmp_path, monkeypatch):
+    # 沒有注入 workspace_status 時（正式 CLI），也必須檢查 git status；
+    # 透過 eval.run_eval.git_status_porcelain 呼叫，這裡替換它模擬髒工作區
+    monkeypatch.setattr("eval.run_eval.git_status_porcelain", lambda: " M app/x.py\n")
+
+    code = main(
+        ["--split", "dev", "--layer", "llm", "--out-dir", str(tmp_path / "r")], env=OPENAI_ENV
+    )
+
+    assert code == 2
+
+
+def test_eval_15_git_status_porcelain_reports_untracked_file(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "new.py").write_text("x = 1\n", encoding="utf-8")
+
+    assert "new.py" in git_status_porcelain(tmp_path)
 
 
 def test_eval_15_results_dir_does_not_count_as_dirty():
