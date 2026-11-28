@@ -1,0 +1,113 @@
+"""日期重算與驗證（spec §5）：程式依 date_span 自己算日期，不相信 LLM 算的。"""
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from app.domain.models import ParsedRequest
+from app.domain.reason_codes import ReasonCode
+
+TAIPEI = ZoneInfo("Asia/Taipei")
+
+WEEKDAYS = "一二三四五六日"
+RELATIVE_DAYS = {"今天": 0, "明天": 1, "後天": 2}
+
+PHRASE = re.compile(
+    r"\s*(?:"
+    r"(?P<relative>今天|明天|後天)"
+    rf"|(?P<week>這|下)週(?P<weekday>[{WEEKDAYS}])"
+    r"|(?P<m1>\d{1,2})/(?P<d1>\d{1,2})"
+    r"|(?P<m2>\d{1,2})月(?P<d2>\d{1,2})日"
+    r")\s*"
+)
+RANGE_SEPARATOR = re.compile(r"[到至]")
+
+
+@dataclass(frozen=True)
+class DateRange:
+    start: date
+    end: date
+
+
+def resolve_span(span: str, today: date) -> DateRange | ReasonCode:
+    """把 date_span 重算成日期區間；認不得 → DATE_UNVERIFIED，說法互相矛盾 → DATE_CONFLICT。"""
+    parts = RANGE_SEPARATOR.split(span)
+    if len(parts) > 2:
+        return ReasonCode.DATE_UNVERIFIED
+    days = [_resolve_single(part, today) for part in parts]
+    for failure in (ReasonCode.DATE_UNVERIFIED, ReasonCode.DATE_CONFLICT):
+        if failure in days:
+            return failure
+    return DateRange(start=days[0], end=days[-1])
+
+
+def validate_dates(parsed: ParsedRequest, submitted_at: datetime) -> tuple[ReasonCode, ...]:
+    """回傳所有符合的日期 reason；沒有問題時回傳 ()。優先順序由決策層決定。"""
+    if parsed.start is None or parsed.end is None:
+        return (ReasonCode.PARSE_NO_DATE,)
+
+    today = submitted_at.astimezone(TAIPEI).date()
+    start_day = parsed.start.astimezone(TAIPEI).date()
+    end_day = parsed.end.astimezone(TAIPEI).date()
+    reasons: list[ReasonCode] = []
+
+    if parsed.end <= parsed.start:
+        reasons.append(ReasonCode.INVALID_RANGE)
+    if start_day < today:
+        reasons.append(ReasonCode.DATE_IN_PAST)
+
+    if parsed.date_span is None:
+        reasons.append(ReasonCode.DATE_UNVERIFIED)
+    else:
+        resolved = resolve_span(parsed.date_span, today)
+        if isinstance(resolved, ReasonCode):
+            reasons.append(resolved)
+        elif resolved != DateRange(start=start_day, end=end_day):
+            reasons.append(ReasonCode.DATE_MISMATCH)
+
+    return tuple(reasons)
+
+
+def _resolve_single(text: str, today: date) -> date | ReasonCode:
+    """一段（不含「到／至」）裡可以有多個說法，全部指向同一天才算數。"""
+    days: set[date] = set()
+    pos = 0
+    while pos < len(text):
+        match = PHRASE.match(text, pos)
+        if match is None:
+            return ReasonCode.DATE_UNVERIFIED
+        day = _phrase_to_date(match, today)
+        if day is None:
+            return ReasonCode.DATE_UNVERIFIED
+        days.add(day)
+        pos = match.end()
+    if not days:
+        return ReasonCode.DATE_UNVERIFIED
+    if len(days) > 1:
+        return ReasonCode.DATE_CONFLICT
+    return days.pop()
+
+
+def _phrase_to_date(match: re.Match[str], today: date) -> date | None:
+    if match["relative"]:
+        return today + timedelta(days=RELATIVE_DAYS[match["relative"]])
+    if match["week"]:
+        monday = today - timedelta(days=today.weekday())
+        weeks_ahead = 1 if match["week"] == "下" else 0
+        return monday + timedelta(weeks=weeks_ahead, days=WEEKDAYS.index(match["weekday"]))
+    month = int(match["m1"] or match["m2"])
+    day = int(match["d1"] or match["d2"])
+    return _nearest_future(month, day, today)
+
+
+def _nearest_future(month: int, day: int, today: date) -> date | None:
+    """無年份的日期推最近的未來日期；申請當天算當天。不存在的日期回傳 None。"""
+    for year in (today.year, today.year + 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if candidate >= today:
+            return candidate
+    return None
