@@ -4,23 +4,36 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from app.adapters.sqlite.connection import connect, transaction
+from app.adapters.sqlite.connection import connect, connect_readonly, transaction
 from app.domain.models import LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
+from app.ports.repositories import DuplicateRequestError
+
+_DUPLICATE_KEY = (
+    "UNIQUE constraint failed: leave_requests.employee_id, leave_requests.idempotency_key"
+)
 
 
 class SqliteRequestRepo:
-    """每次操作開自己的連線，執行緒之間不共用連線。"""
+    """每次操作開自己的連線，執行緒之間不共用連線。
 
-    def __init__(self, path: Path | str) -> None:
+    readonly=True 時用唯讀連線（GET 端點，DB-16），任何寫入都會被 SQLite 拒絕。
+    """
+
+    def __init__(self, path: Path | str, *, readonly: bool = False) -> None:
         self._path = Path(path)
+        self._connect = connect_readonly if readonly else connect
 
     def add(self, request: LeaveRequest) -> None:
-        with closing(connect(self._path)) as conn, transaction(conn):
-            _insert(conn, request)
+        try:
+            with closing(self._connect(self._path)) as conn, transaction(conn):
+                _insert(conn, request)
+        except sqlite3.IntegrityError as exc:
+            _raise_if_duplicate(exc)
+            raise
 
     def get(self, request_id: str) -> LeaveRequest | None:
-        with closing(connect(self._path)) as conn:
+        with closing(self._connect(self._path)) as conn:
             row = conn.execute(
                 "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
                 " status, reasons_json, decided_by, idempotency_key, version"
@@ -30,7 +43,7 @@ class SqliteRequestRepo:
         return None if row is None else _to_request(row)
 
     def find_by_idempotency_key(self, employee_id: str, key: str) -> LeaveRequest | None:
-        with closing(connect(self._path)) as conn:
+        with closing(self._connect(self._path)) as conn:
             row = conn.execute(
                 "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
                 " status, reasons_json, decided_by, idempotency_key, version"
@@ -40,7 +53,7 @@ class SqliteRequestRepo:
         return None if row is None else _to_request(row)
 
     def update(self, request: LeaveRequest, expected_version: int) -> bool:
-        with closing(connect(self._path)) as conn, transaction(conn):
+        with closing(self._connect(self._path)) as conn, transaction(conn):
             cursor = conn.execute(
                 "UPDATE leave_requests"
                 " SET parsed_json = ?, computed_minutes = ?, status = ?, reasons_json = ?,"
@@ -63,7 +76,7 @@ class SqliteRequestRepo:
     ) -> bool:
         leave_type, minutes = request.reservation()
         try:
-            with closing(connect(self._path)) as conn, transaction(conn):
+            with closing(self._connect(self._path)) as conn, transaction(conn):
                 reserved = conn.execute(
                     "UPDATE balances"
                     " SET reserved_minutes = reserved_minutes + ?, version = version + 1"
@@ -95,9 +108,12 @@ class SqliteRequestRepo:
                 return True
         except _VersionConflict:
             return False  # transaction() 已經 ROLLBACK
+        except sqlite3.IntegrityError as exc:
+            _raise_if_duplicate(exc)  # 預留也已一併 ROLLBACK
+            raise
 
     def list_pending(self) -> list[LeaveRequest]:
-        with closing(connect(self._path)) as conn:
+        with closing(self._connect(self._path)) as conn:
             rows = conn.execute(
                 "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
                 " status, reasons_json, decided_by, idempotency_key, version"
@@ -109,6 +125,11 @@ class SqliteRequestRepo:
 
 class _VersionConflict(Exception):
     """樂觀鎖影響 0 列：拋出來讓 transaction() 回滾，再在外層轉成 False。"""
+
+
+def _raise_if_duplicate(exc: sqlite3.IntegrityError) -> None:
+    if _DUPLICATE_KEY in str(exc):
+        raise DuplicateRequestError(str(exc)) from exc
 
 
 def _insert(conn: sqlite3.Connection, request: LeaveRequest) -> None:

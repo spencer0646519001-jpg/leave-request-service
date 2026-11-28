@@ -247,11 +247,12 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 |---|---|---|---|
 | 送出申請 | 只能替自己 | 只能替自己 | 只能替自己 |
 | 查看申請 | 自己的 | 自己的 + 直屬部屬 | 全部 |
-| 查看 `reason` | 自己的 | 自己的；部屬的**遮罩** | 全部 |
+| 查看 `reason` 與原文 | 自己的 | 自己的 + 直屬部屬（**不遮罩**，見下方說明） | 全部 |
 | 查看餘額 | 自己的 | 自己的 + 直屬部屬 | 全部 |
 | 審核轉人工申請 | ✗ | 直屬部屬的 | 全部 |
 | 審核自己的申請 | ✗ | ✗ | ✗ |
 
+- 主管看直屬部屬的申請不遮罩原因（2026-11-28 Spencer 決定）：轉人工的申請（例 `PARSE_AMBIGUOUS`、`DATE_UNVERIFIED`）要靠主管讀原文判斷，遮掉就審不了；只遮 `reason` 不遮原文也保護不了個資。病假原因等健康資訊的保護交給公司政策，寫進 README。
 - 無權存取他人資源回 **404**（不洩漏資源存在）。
 - 有權看到資源但無權執行動作（例：員工呼叫審核端點）回 **403**。
 
@@ -275,7 +276,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
   - 同一交易內先 `UPDATE balances … WHERE version = ?`，再寫入申請；任一步影響 0 列 → ROLLBACK、回傳 `False`；中途拋例外 → ROLLBACK 後例外往外拋。
   - `BalanceRepository.reserve` 刪除。
   - 重試時重讀餘額並**重跑規則**（不重新呼叫 LLM）；重跑後不再是 APPROVE（例如餘額已不足）→ 照新結果寫入。
-- **審核**：`POST /leave-requests/{id}/review` 必須帶 `version`；`UPDATE ... WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'`；影響 0 列 → 409。人工核准同樣走預留流程。
+- **審核**：`POST /leave-requests/{id}/review`，body `{"action": "approve" | "reject", "version": int}`，必須帶 `version`；`UPDATE ... WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'`；影響 0 列 → 409。人工核准同樣走預留流程。
 - **冪等**：`POST /leave-requests` 必須帶 `Idempotency-Key` header。同一使用者、同一 key 重送 → 回傳第一次的結果，不重新呼叫 LLM、不重複預留。同 key 但內容不同 → 422。
 
 ---
@@ -412,6 +413,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CFG-01 | 未設定 `DECISION_MODE`、`LEAVE_UNIT_MINUTES` | `auto`、`1` |
 | CFG-02 | `DECISION_MODE=foo` | 啟動報錯（fail-closed） |
 | CFG-03 | `LEAVE_UNIT_MINUTES=0` | 啟動報錯（fail-closed） |
+| CFG-04 | `DECISION_MODE=recommend` | 啟動報錯（尚未實作；不得默默照 `auto` 自動核准） |
 
 ### M3 餘額與規則 `BAL` / `RULE`（0.75h）
 
@@ -473,6 +475,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DB-13 | 時數 1.5h 寫入再讀出 | 存 90，讀出 1.5 |
 | DB-14 | 建立資料庫檔（POSIX） | 權限 `0600`；在 Windows 上此測試依平台標記略過（spec 預先定義，不違反 §0.3） |
 | DB-15 `[B]` | 原始 SQL UPDATE 或 DELETE `audit_log` | trigger 中止 |
+| DB-16 | GET 端點使用的 repository 嘗試寫入（M6 補，Codex P1 自 M4b 延後） | 失敗（唯讀連線） |
 
 ### M5 LLM Parser `LLM`（0.75h，fake transport）
 
@@ -510,7 +513,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | AUTH-01 | 無 `X-User-Id` 或使用者不存在 | 401 |
 | AUTH-02 | 申請文字寫「幫 E002 請假」，header 為 E001 | 以 E001 建立 |
 | AUTH-03 | E001 查看 E002 的申請 | 404 |
-| AUTH-04 | M001 查看 E001 的申請 | 200，`reason` 遮罩 |
+| AUTH-04 | M001 查看 E001 的申請 | 200，含 `reason` 與原文 `text`（不遮罩，§6.2） |
 | AUTH-05 | M002 查看 E001 的申請（非部屬） | 404 |
 | AUTH-06 | H001 查看任一申請 | 200，含 `reason` |
 | AUTH-07 | E001 查看 E002 的餘額 | 404 |
@@ -523,9 +526,12 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | IDEM-02 | 同 key 不同內容 | 422 |
 | IDEM-03 | 缺 `Idempotency-Key` | 400 |
 | IDEM-04 | 不同使用者用相同 key | 各自獨立 |
+| IDEM-05 | 同使用者同 key **同時**送兩次 | 都回同一筆，DB 只有一筆，沒有 500 |
 | CONC-02 | M001 與 H001 同時審核同一筆 | 1 個 200，1 個 409 |
 | CONC-03 | 帶舊 `version` 審核 | 409 |
-| CONC-05 | 人工核准時可用餘額已不足 | 不核准，回 `INSUFFICIENT_BALANCE` |
+| CONC-06 | 人工核准時可用餘額已不足 | 409，body 帶 `INSUFFICIENT_BALANCE`；申請維持 PENDING_REVIEW，預留不變 |
+| REV-01 | 核准沒有可預留資料的申請（`parsed` 或 `computed_minutes` 為空，例 `LLM_TIMEOUT`） | 422，維持 PENDING_REVIEW；只能駁回 |
+| REV-02 | 駁回 PENDING_REVIEW 申請，再用新 `version` 審一次 | 第一次 200、REJECTED、`decided_by` = 審核者、不預留；第二次 409 |
 | SCALE-03 | fake parser，50 個並發 `POST`（隨機員工） | 無 500；每位員工 `reserved` ≤ 餘額；申請筆數 = 請求數 |
 
 ### M7 評估集 `EVAL`（1.5h，重點）

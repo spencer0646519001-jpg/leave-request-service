@@ -99,10 +99,14 @@ def _decision_mode(raw: str | None) -> DecisionMode:
     if raw is None:
         return DecisionMode.AUTO
     try:
-        return DecisionMode(raw)
+        mode = DecisionMode(raw)
     except ValueError:
         allowed = ", ".join(m.value for m in DecisionMode)
         raise ConfigError(f"DECISION_MODE 必須是 {allowed} 其中之一，目前是 {raw!r}") from None
+    if mode is DecisionMode.RECOMMEND:
+        # CFG-04：接受設定卻照 auto 自動核准 = fail-open
+        raise ConfigError("DECISION_MODE=recommend 尚未實作，請改用 auto")
+    return mode
 
 
 def _leave_unit_minutes(raw: str | None) -> int:

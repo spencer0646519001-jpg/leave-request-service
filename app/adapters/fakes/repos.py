@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from app.adapters.fakes.seed import BALANCES
 from app.domain.models import Balance, LeaveRequest, LeaveType, Minutes, Status
+from app.ports.repositories import DuplicateRequestError
 
 
 class InMemoryBalanceRepo:
@@ -27,7 +28,18 @@ class InMemoryRequestRepo:
         with self._lock:
             if request.id in self._rows:
                 raise ValueError(f"request {request.id} already exists")
+            self._reject_duplicate_key(request)
             self._rows[request.id] = request
+
+    def _reject_duplicate_key(self, request: LeaveRequest) -> None:
+        """對應 SQLite 的 UNIQUE(employee_id, idempotency_key)；呼叫端須持有 self._lock。"""
+        if request.idempotency_key is None:
+            return
+        if any(
+            r.employee_id == request.employee_id and r.idempotency_key == request.idempotency_key
+            for r in self._rows.values()
+        ):
+            raise DuplicateRequestError(f"{request.employee_id} / {request.idempotency_key}")
 
     def get(self, request_id: str) -> LeaveRequest | None:
         return self._rows.get(request_id)
@@ -63,6 +75,7 @@ class InMemoryRequestRepo:
             if expected_request_version is None:
                 if request.id in self._rows:
                     raise ValueError(f"request {request.id} already exists")
+                self._reject_duplicate_key(request)
                 stored = request
             else:
                 current = self._rows.get(request.id)
