@@ -5,6 +5,7 @@
 import copy
 import json
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -325,3 +326,95 @@ def test_scale_02_at_most_two_llm_calls_in_flight():
     assert errors == []
     assert results == [EXPECTED] * 5
     assert peak == 2
+
+
+def test_scale_04_queue_wait_is_bounded_and_sends_no_request():
+    # 空位一直被 A 佔著（transport 擋住），B 排隊：B 要在期限內放棄，而且不送出 request
+    calls = 0
+    lock = threading.Lock()
+    entered = threading.Event()
+    gate = threading.Event()
+
+    def blocking_transport(payload: dict) -> str:
+        nonlocal calls
+        with lock:
+            calls += 1
+        entered.set()
+        assert gate.wait(timeout=5), "測試沒有放行"
+        return VALID
+
+    parser = make_parser(
+        blocking_transport, LLM_MAX_CONCURRENCY="1", LLM_QUEUE_TIMEOUT_SECONDS="0.2"
+    )
+    holder_results: list[ParsedRequest] = []
+    queued_errors: list[BaseException] = []
+
+    def holder() -> None:
+        holder_results.append(parser.parse(TEXT, SUBMITTED_AT))
+
+    def queued() -> None:
+        try:
+            parser.parse(TEXT, SUBMITTED_AT)
+        except BaseException as exc:
+            queued_errors.append(exc)
+
+    a = threading.Thread(target=holder)
+    b = threading.Thread(target=queued)
+    try:
+        a.start()
+        assert entered.wait(timeout=2), "第 1 個呼叫沒有開始"
+        b.start()
+        b.join(timeout=3)  # 期限 2 次 × 0.2s，3 秒是很寬的餘裕
+        assert not b.is_alive(), "排隊沒有期限：空位一直被佔著，第 2 個 parse 卡住"
+    finally:
+        gate.set()
+        a.join(timeout=5)
+        b.join(timeout=5)
+
+    assert len(queued_errors) == 1
+    assert isinstance(queued_errors[0], ParserTimeout), queued_errors
+    assert calls == 1, "排隊逾時的那筆不能送出 LLM request"
+    assert holder_results == [EXPECTED], "佔著空位的那筆照常完成"
+
+
+def test_scale_04_queue_timeout_uses_both_attempts():
+    # 排隊逾時和呼叫逾時一樣算在 2 次預算內：等 2 次才放棄。
+    # acquire(timeout=t) 不會早於 t 放棄，所以下限 2 × 0.2s 是確定的；只等 1 次的實作約 0.2s 就結束
+    # （Codex review 4b8470e P1）
+    entered = threading.Event()
+    gate = threading.Event()
+
+    def blocking_transport(payload: dict) -> str:
+        entered.set()
+        assert gate.wait(timeout=5), "測試沒有放行"
+        return VALID
+
+    parser = make_parser(
+        blocking_transport, LLM_MAX_CONCURRENCY="1", LLM_QUEUE_TIMEOUT_SECONDS="0.2"
+    )
+    queued_errors: list[BaseException] = []
+    elapsed: list[float] = []
+
+    def queued() -> None:
+        started = time.monotonic()
+        try:
+            parser.parse(TEXT, SUBMITTED_AT)
+        except BaseException as exc:
+            queued_errors.append(exc)
+        elapsed.append(time.monotonic() - started)
+
+    a = threading.Thread(target=lambda: parser.parse(TEXT, SUBMITTED_AT))
+    b = threading.Thread(target=queued)
+    try:
+        a.start()
+        assert entered.wait(timeout=2), "第 1 個呼叫沒有開始"
+        b.start()
+        b.join(timeout=3)
+        assert not b.is_alive(), "排隊沒有期限"
+    finally:
+        gate.set()
+        a.join(timeout=5)
+        b.join(timeout=5)
+
+    assert [type(e) for e in queued_errors] == [ParserTimeout]
+    assert elapsed[0] >= 2 * 0.2, f"只排了 1 次隊就放棄（{elapsed[0]:.2f}s）"

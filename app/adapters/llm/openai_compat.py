@@ -3,7 +3,8 @@
 - 最小權限：payload 只有請假原文、submitted_at、時區；不帶 tools／functions（LLM-06～08）。
 - 每次解析總共最多 2 次呼叫：逾時 → 原 payload 重送；壞輸出 → repair（LLM-02～05）。
 - 輸出必須剛好是 §4.1 的 7 個欄位，否則視為壞輸出（LLM-09）。
-- 同一時間進行中的呼叫不超過 LLM_MAX_CONCURRENCY（SCALE-02）。
+- 同一時間進行中的呼叫不超過 LLM_MAX_CONCURRENCY（SCALE-02）；
+  等空位超過 LLM_QUEUE_TIMEOUT_SECONDS 視同逾時（SCALE-04）。
 - 不記錄請假原文。
 """
 
@@ -73,6 +74,7 @@ class OpenAICompatParser:
         self._transport = transport or _HttpTransport(config)
         self._model = config.model
         self._slots = threading.Semaphore(config.max_concurrency)
+        self._queue_timeout = config.queue_timeout_seconds
 
     def parse(self, text: str, submitted_at: datetime) -> ParsedRequest:
         messages = [
@@ -94,8 +96,13 @@ class OpenAICompatParser:
         raise failure
 
     def _call(self, messages: list[dict[str, str]]) -> str:
-        with self._slots:
+        # 排隊逾時和呼叫逾時一樣丟 TimeoutError：算在 2 次預算內，最後記 LLM_TIMEOUT（SCALE-04）
+        if not self._slots.acquire(timeout=self._queue_timeout):
+            raise TimeoutError("LLM 排隊逾時")
+        try:
             return self._transport({"model": self._model, "messages": messages})
+        finally:
+            self._slots.release()
 
 
 def _user_content(text: str, submitted_at: datetime) -> str:

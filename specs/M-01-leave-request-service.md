@@ -346,7 +346,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | API 無狀態，所有狀態在 repository → 可水平擴充 | §3 |
 | 樂觀鎖防止超額預留與重複審核 | §6.4、CONC |
 | 冪等防止重送造成重複申請 | §6.4、IDEM |
-| LLM 呼叫有逾時、有限重試、可設定並發上限（`LLM_MAX_CONCURRENCY`） | SCALE-02 |
+| LLM 呼叫有逾時、有限重試、可設定並發上限（`LLM_MAX_CONCURRENCY`）與排隊期限（`LLM_QUEUE_TIMEOUT_SECONDS`） | SCALE-02、SCALE-04 |
 | LLM 故障時降級為轉人工，服務不中斷 | DEC-08、API-03 |
 | Repository port → SQLite 可換 Postgres | §3 |
 | Parser port → 可換本地模型，個資不出內網 | ARCH-03 |
@@ -513,9 +513,11 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | LLM-08 | request payload | **不含** `tools` / `functions` |
 | LLM-09 | 欄位型別錯（leave_type = "vacation"）、多出 schema 以外的欄位、缺少欄位 | 視同壞輸出走 repair |
 | LLM-10 | 設定 | `LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`、`LLM_TIMEOUT_SECONDS`、`LLM_MAX_CONCURRENCY` 由環境變數讀取；無預設金鑰。`LLM_PROVIDER=openai_compat` 時其餘 5 個全部必填，缺少或不合法（TIMEOUT 須為正數、MAX_CONCURRENCY 須為正整數）→ 啟動時報錯；`fake` 時不需要 |
+| LLM-14 | 設定 | `LLM_QUEUE_TIMEOUT_SECONDS`（排隊等空位的期限，秒）選填：沒設定時等於 `LLM_TIMEOUT_SECONDS`；設了但不是正數（例 `0`、`-1`、`abc`）→ 啟動時報錯。不做成必填：LLM-10 的 5 個必填設定維持不變 |
 | LLM-11 | parser 逾時／壞輸出（submit 用例） | 分別記為 `LLM_TIMEOUT`／`LLM_BAD_OUTPUT`，轉人工、不預留；其他例外仍為 `INTERNAL_ERROR`（DEC-08） |
 | LLM-12 | `start`／`end` 沒有時區（例 `2026-12-02T08:30:00`） | 視為 Asia/Taipei；有明確 offset 則換算成 Asia/Taipei 的同一瞬間（下游工時計算以時區決定上班時段） |
 | SCALE-02 | `LLM_MAX_CONCURRENCY=2`，同時 5 個請求 | 同一時間最多 2 個 LLM 呼叫進行中 |
+| SCALE-04 | `LLM_MAX_CONCURRENCY=1`、`LLM_QUEUE_TIMEOUT_SECONDS=0.2`，第 1 個呼叫一直佔著空位 | 第 2 個 `parse` 在有限時間內丟出 `ParserTimeout`（送出時記成 `LLM_TIMEOUT` 轉人工），而且沒有送出任何 LLM request。排隊逾時和呼叫逾時一樣算在 2 次呼叫的預算內。排隊期限是總時間；`LLM_TIMEOUT_SECONDS` 是連線與每次讀取的期限，不是整個 HTTP 呼叫的總時間（Codex review 94b1995 P2；呼叫總期限列入 README 後續規劃） |
 
 > **重試預算**：每次解析**總共最多 2 次 LLM 呼叫**，不分失敗類型（逾時 → 用原 payload 重送；壞輸出 → 送 repair）。兩次都失敗時，由**最後一次**失敗的類型決定 `LLM_TIMEOUT` 或 `LLM_BAD_OUTPUT`。
 > **Schema 嚴格度**：輸出必須是 JSON 物件，且剛好包含 §4.1 的 7 個欄位（不知道的值用 null）；多出欄位（例如 `"approved": true`）或缺少欄位都算壞輸出。
