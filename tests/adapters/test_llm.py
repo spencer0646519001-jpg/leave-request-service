@@ -5,7 +5,7 @@
 import copy
 import json
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -110,6 +110,18 @@ def test_llm_12_naive_datetime_treated_as_taipei(start: str, end: str):
     assert result.start == datetime(2026, 12, 2, 8, 30, tzinfo=TAIPEI)
     assert result.end == datetime(2026, 12, 2, 17, 30, tzinfo=TAIPEI)
     assert result.start.utcoffset() is not None
+
+
+def test_llm_12_explicit_offset_converted_to_taipei():
+    # 工時計算用 tzinfo 決定上班時段：留著 UTC，台北 08:30–17:30 只會算出 60 分鐘
+    utc_full_day = llm_output(start="2026-12-02T00:30:00Z", end="2026-12-02T09:30:00Z")
+    transport = ScriptedTransport(json.dumps(utc_full_day))
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert (result.start.hour, result.start.minute) == (8, 30)
+    assert (result.end.hour, result.end.minute) == (17, 30)
+    assert result.start.utcoffset() == result.end.utcoffset() == timedelta(hours=8)
 
 
 def test_llm_02_bad_json_repaired_in_two_calls():
@@ -227,6 +239,21 @@ def _without_reason() -> dict:
 )
 def test_llm_09_schema_violation_goes_to_repair(bad_output: dict):
     transport = ScriptedTransport(json.dumps(bad_output, ensure_ascii=False), VALID)
+
+    result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
+
+    assert result == EXPECTED
+    assert len(transport.payloads) == 2
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_llm_09_non_finite_number_goes_to_repair(constant: str):
+    # Python 的 json.loads 預設接受 NaN；放行的話 submit 會變成 HOURS_MISMATCH 而不是 repair
+    non_standard = json.dumps(llm_output(stated_hours=0)).replace(
+        '"stated_hours": 0', f'"stated_hours": {constant}'
+    )
+    assert constant in non_standard
+    transport = ScriptedTransport(non_standard, VALID)
 
     result = make_parser(transport).parse(TEXT, SUBMITTED_AT)
 

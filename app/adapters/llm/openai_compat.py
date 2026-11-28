@@ -102,7 +102,7 @@ def _repair_messages(bad_output: str, problem: str) -> list[dict[str, str]]:
 
 def _to_parsed(content: str) -> ParsedRequest:
     try:
-        data = json.loads(content)
+        data = json.loads(content, parse_constant=_reject_constant)
     except json.JSONDecodeError as exc:
         raise _Invalid(f"不是合法的 JSON（{exc.msg}）") from None
     if not isinstance(data, dict):
@@ -123,6 +123,11 @@ def _to_parsed(content: str) -> ParsedRequest:
     )
 
 
+def _reject_constant(name: str) -> None:
+    """標準 JSON 沒有 NaN／Infinity；Python 預設會接受，這裡擋下。"""
+    raise _Invalid(f"不是合法的 JSON（含 {name}）")
+
+
 def _leave_type(value: object) -> LeaveType | None:
     if value is None:
         return None
@@ -141,8 +146,11 @@ def _datetime(field: str, value: object) -> datetime | None:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         raise _Invalid(f"{field} 不是 ISO 8601 datetime：{value!r}") from None
-    # LLM-12：沒有時區視為台北時間；有明確 offset 則照原值
-    return parsed.replace(tzinfo=TAIPEI) if parsed.tzinfo is None else parsed
+    # LLM-12：沒有時區視為台北時間；有明確 offset 則換算成台北時間（同一瞬間）。
+    # 下游工時計算以 tzinfo 決定上班時段，所以一律交出台北時區的 datetime。
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=TAIPEI)
+    return parsed.astimezone(TAIPEI)
 
 
 def _optional_str(field: str, value: object) -> str | None:
