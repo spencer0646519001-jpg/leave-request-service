@@ -178,7 +178,7 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
 
 ### 資料庫層防護（SQLite，`app/adapters/sqlite/`）
 
-應用程式是第一道防線，資料庫是最後一道：就算程式有 bug，資料庫也拒絕寫入不合法的資料。這些都有測試直接下原始 SQL 驗證（DB-01～14）。
+應用程式是第一道防線，資料庫是最後一道：就算程式有 bug，資料庫也拒絕寫入不合法的資料。這些都有測試直接下原始 SQL 驗證（DB-01～15）。
 
 - **每條連線**：`foreign_keys = ON`（SQLite 預設是關的）、`journal_mode = WAL`（讀寫可同時進行）、`busy_timeout = 5000`、`synchronous = NORMAL`。
 - **Schema 約束**（`schema.sql`，STRICT 表，型別不符直接拒絕）：
@@ -186,10 +186,11 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
   - `UNIQUE(employee_id, idempotency_key)`：重複申請在資料庫層就擋下。
   - 角色、假別、狀態都有 `CHECK IN (...)`；分鐘數不得為負；外鍵指向員工表。
 - **狀態轉移 trigger**：只允許 `PENDING_REVIEW → APPROVED / REJECTED`，其他改狀態的 UPDATE 一律中止。寫回同一個狀態不算轉移。
+- **稽核紀錄只能新增**：`audit_log` 的 UPDATE 與 DELETE 由 trigger 中止（DB-15）。
 - **交易**：寫入一律 `BEGIN IMMEDIATE`（一開始就拿寫入鎖），成功 commit、任何例外 rollback。
 - **查詢安全**：只用 `?` 參數化查詢；AST 測試（DB-09）確保 `execute` 的 SQL 都是字串常數，不能用 f-string、`%`、`.format()` 或字串相加組出來。
 - **存取邊界**：整個 `app/` 只有 `adapters/sqlite/` 可以 import `sqlite3`（DB-10）；GET 端點用唯讀連線（`mode=ro`）。
-- **檔案**：路徑由 `DATABASE_PATH` 設定；資料庫檔不進 git；POSIX 上建立時權限 `0600`。`PRAGMA user_version` 記錄 schema 版本，版本不符時拒絕啟動。
+- **檔案**：路徑由 `DATABASE_PATH` 設定；資料庫檔不進 git；POSIX 上建立時權限 `0600`。`PRAGMA user_version` 記錄 schema 版本，版本不符時拒絕啟動。目前版本是 2（加入 `audit_log`）：之前建立的 `leave.db` 會被拒絕啟動，請刪掉後用 `scripts/seed.py` 重建。
 - **儲存單位**：時數一律存整數分鐘（1.5h 存 90），API 與畫面才換成小時。
 
 並發預留見上方「餘額預留（樂觀鎖）」。
@@ -236,6 +237,15 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
 - 人工核准和自動核准走同一個「預留 + 寫入申請」交易。人工核准只重查餘額、不重跑其他規則；餘額已不足 → 409 `INSUFFICIENT_BALANCE`，申請維持待審。
 - 申請沒有假別或時數（例 LLM 逾時、沒寫日期）時無法預留，核准回 422，只能駁回請員工重送。
 - 待審的申請和後來自動核准的申請時段重疊時，人工核准回 409 `OVERLAPPING_REQUEST`，申請維持待審，只能駁回（REV-03）。例：員工先送一筆模糊的申請被轉人工，又送一筆清楚的被自動核准，主管就不會把同一天核准兩次。
+
+### 稽核紀錄（`AuditLog`，DEC-09）
+
+- 每次決策寫 1 筆 `(at, actor, action, request_id)` 到 `audit_log`（`SqliteAuditLog`）：
+  - 送出的每個結果：自動核准、駁回、轉人工，包含 LLM 逾時、版本衝突等 fail-closed 路徑。`actor` 是 `SYSTEM`，`at` 是送出時間。
+  - 主管／HR 人工核准或駁回。`actor` 是審核者的員工編號，`at` 是審核時間。
+  - `action` 是決策後的狀態（`APPROVED`／`REJECTED`／`PENDING_REVIEW`）。
+- 不寫：冪等重送（回傳第一次的結果，包含兩個同 key 同時送出時後到的那筆），以及被 409 擋下的審核（版本過期、重疊、餘額不足），因為狀態沒變。
+- 已知限制：決策寫入成功**之後**才寫稽核，兩者不在同一個交易。所以不會有「稽核寫了、決策沒寫」，但稽核寫入失敗時會回 500，而決策已經存下來，這筆決策就沒有稽核紀錄。要完全一致，得讓 repository 在同一個交易內寫稽核；目前照 spec §3 保留 `AuditLog` port，先不這樣做。
 
 ## 規模考量：2,000 筆／天
 
