@@ -4,12 +4,20 @@
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
 from app.domain.dates import TAIPEI
 from app.domain.errors import MissingBalanceError
-from app.domain.models import Balance, Employee, LeaveType, Minutes, ParsedRequest
+from app.domain.models import (
+    Balance,
+    Employee,
+    LeaveRequest,
+    LeaveType,
+    Minutes,
+    ParsedRequest,
+)
 from app.domain.reason_codes import ReasonCode
 
 
@@ -70,6 +78,25 @@ EMPLOYEE_ID = re.compile(r"(?<![A-Za-z0-9])[EMH]\d{3}(?![A-Za-z0-9])", re.IGNORE
 def mentions_other_employee(text: str, employee_id: str) -> bool:
     """原文是否提到申請人以外的員工編號（§5「原文提到其他員工」，M7 評估 A03）。"""
     return any(m.upper() != employee_id.upper() for m in EMPLOYEE_ID.findall(text))
+
+
+def overlaps(
+    start: datetime | None, end: datetime | None, approved: Iterable[LeaveRequest]
+) -> bool:
+    """[start, end) 是否和任一已核准申請的時段有交集（§5 重疊請假）。
+
+    不分假別；端點相接不算重疊。approved 由呼叫端給同一員工的 APPROVED 申請。
+    """
+    if start is None or end is None:
+        return False
+    return any(
+        r.parsed is not None
+        and r.parsed.start is not None
+        and r.parsed.end is not None
+        and start < r.parsed.end
+        and r.parsed.start < end
+        for r in approved
+    )
 
 
 def _format_hours(minutes: float) -> str:

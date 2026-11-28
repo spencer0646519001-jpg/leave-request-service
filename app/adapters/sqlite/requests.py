@@ -7,7 +7,8 @@ from pathlib import Path
 from app.adapters.sqlite.connection import connect, connect_readonly, transaction
 from app.domain.models import LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
-from app.ports.repositories import DuplicateRequestError
+from app.domain.rules import overlaps
+from app.ports.repositories import DuplicateRequestError, OverlappingRequestError
 
 _DUPLICATE_KEY = (
     "UNIQUE constraint failed: leave_requests.employee_id, leave_requests.idempotency_key"
@@ -77,6 +78,16 @@ class SqliteRequestRepo:
         leave_type, minutes = request.reservation()
         try:
             with closing(self._connect(self._path)) as conn, transaction(conn):
+                # 審核：先確認申請仍是待審、版本相符。已被別人核准是版本衝突，
+                # 不能先撞到重疊檢查或餘額 CHECK（CONC-08）
+                if expected_request_version is not None and not _is_pending_at(
+                    conn, request.id, expected_request_version
+                ):
+                    raise _VersionConflict
+                # BEGIN IMMEDIATE 已拿到寫入鎖：這裡讀到的已核准申請，交易結束前不會變（§6.4）
+                parsed = request.parsed
+                if overlaps(parsed.start, parsed.end, _approved_of(conn, request.employee_id)):
+                    raise OverlappingRequestError(request.id)
                 reserved = conn.execute(
                     "UPDATE balances"
                     " SET reserved_minutes = reserved_minutes + ?, version = version + 1"
@@ -121,6 +132,28 @@ class SqliteRequestRepo:
             ).fetchall()
         # submitted_at 可能帶不同時區，用 datetime 排序，不用字串排序
         return sorted((_to_request(r) for r in rows), key=lambda r: r.submitted_at)
+
+    def list_approved(self, employee_id: str) -> list[LeaveRequest]:
+        with closing(self._connect(self._path)) as conn:
+            return _approved_of(conn, employee_id)
+
+
+def _is_pending_at(conn: sqlite3.Connection, request_id: str, version: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM leave_requests WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'",
+        (request_id, version),
+    ).fetchone()
+    return row is not None
+
+
+def _approved_of(conn: sqlite3.Connection, employee_id: str) -> list[LeaveRequest]:
+    rows = conn.execute(
+        "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
+        " status, reasons_json, decided_by, idempotency_key, version"
+        " FROM leave_requests WHERE employee_id = ? AND status = 'APPROVED'",
+        (employee_id,),
+    ).fetchall()
+    return [_to_request(r) for r in rows]
 
 
 class _VersionConflict(Exception):

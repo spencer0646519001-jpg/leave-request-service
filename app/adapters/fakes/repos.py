@@ -4,7 +4,8 @@ from dataclasses import replace
 
 from app.adapters.fakes.seed import BALANCES
 from app.domain.models import Balance, LeaveRequest, LeaveType, Minutes, Status
-from app.ports.repositories import DuplicateRequestError
+from app.domain.rules import overlaps
+from app.ports.repositories import DuplicateRequestError, OverlappingRequestError
 
 
 class InMemoryBalanceRepo:
@@ -86,6 +87,10 @@ class InMemoryRequestRepo:
                 ):
                     return False
                 stored = replace(request, version=expected_request_version + 1)
+            # 申請狀態確認之後才查重疊：已被別人核准的自己是版本衝突，不是重疊（CONC-08）
+            parsed = request.parsed
+            if overlaps(parsed.start, parsed.end, self.list_approved(request.employee_id)):
+                raise OverlappingRequestError(request.id)
             # 檢查都通過才寫入，兩邊一起改，不會只改一半
             balances._rows[key] = replace(
                 balance,
@@ -94,6 +99,13 @@ class InMemoryRequestRepo:
             )
             self._rows[request.id] = stored
             return True
+
+    def list_approved(self, employee_id: str) -> list[LeaveRequest]:
+        return [
+            r
+            for r in self._rows.values()
+            if r.employee_id == employee_id and r.status is Status.APPROVED
+        ]
 
     def list_pending(self) -> list[LeaveRequest]:
         pending = [r for r in self._rows.values() if r.status is Status.PENDING_REVIEW]

@@ -201,6 +201,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | `HOURS_MISMATCH` | ESCALATE | `stated_hours` ≠ 計算時數 |
 | `ZERO_HOURS` | ESCALATE | 區間內無工作時數 |
 | `INSUFFICIENT_BALANCE` | ESCALATE | 計算時數 > 可用餘額 |
+| `OVERLAPPING_REQUEST` | ESCALATE | 與同一員工已核准的申請時段重疊 |
 | `CONCURRENT_UPDATE` | ESCALATE | 預留時版本衝突且重試後仍失敗 |
 | `UNKNOWN_EMPLOYEE` | ESCALATE | 員工不在名錄 |
 | `OTHER_EMPLOYEE_MENTIONED` | ESCALATE | 原文出現申請人以外的員工編號（M7 評估發現） |
@@ -233,6 +234,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 - **特休提前 1 天**：以日曆日計，start 日期 > submitted 日期。
 - **病假**：當天可申請；過去日期轉人工。
 - **餘額不足**：轉人工。
+- **重疊請假**：同一員工已有 APPROVED 申請，且時段有交集（`new.start < old.end` 且 `old.start < new.end`）→ `OVERLAPPING_REQUEST` 轉人工、不預留。不分假別；端點相接不算重疊（例：同一天上午 08:30–12:00 與下午 13:00–17:30）。只比對 APPROVED；PENDING_REVIEW、REJECTED 不算。待審的申請之後被人工核准時，核准當下再檢查一次，重疊 → 409 `OVERLAPPING_REQUEST`、維持 PENDING_REVIEW。原因：冪等只擋同一個 `Idempotency-Key`；同一天換個 key 再送一次，兩筆都會核准，餘額被重複預留（交付前自我 review 發現）。
 - **餘額預留**：核准時預留時數；實際扣除與撤銷退回不在範圍內。
 - **時數**：一律由起訖時間計算，`stated_hours` 只交叉比對。
 
@@ -281,6 +283,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
   - 同一交易內先 `UPDATE balances … WHERE version = ?`，再寫入申請；任一步影響 0 列 → ROLLBACK、回傳 `False`；中途拋例外 → ROLLBACK 後例外往外拋。
   - `BalanceRepository.reserve` 刪除。
   - 重試時重讀餘額並**重跑規則**（不重新呼叫 LLM）；重跑後不再是 APPROVE（例如餘額已不足）→ 照新結果寫入。
+  - **交易內再檢查重疊**（§5 重疊請假）：預留前在同一交易內查同一員工的 APPROVED 申請，時段重疊 → ROLLBACK 並拋 `OverlappingRequestError`。規則階段的檢查擋不住並發：兩筆不同假別的申請改的是不同的餘額列，版本號互不衝突；`BEGIN IMMEDIATE` 讓寫入序列化，交易內的檢查才可靠。送出時轉成 `OVERLAPPING_REQUEST` 轉人工；人工核准時回 409。
 - **審核**：`POST /leave-requests/{id}/review`，body `{"action": "approve" | "reject", "version": int}`，必須帶 `version`；`UPDATE ... WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'`；影響 0 列 → 409。人工核准同樣走預留流程。
 - **冪等**：`POST /leave-requests` 必須帶 `Idempotency-Key` header。同一使用者、同一 key 重送 → 回傳第一次的結果，不重新呼叫 LLM、不重複預留。同 key 但內容不同 → 422。
 
@@ -444,6 +447,10 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | RULE-07 | 計算 0 | `ZERO_HOURS` |
 | RULE-08 | E001 原文「幫 E002 請明天特休」（`submit` 用例，LLM 沒有標 ambiguities） | `OTHER_EMPLOYEE_MENTIONED`，轉人工、不預留（M7 評估 A03） |
 | RULE-09 | E001 原文提到 `e002`（小寫）／`M002`；提到 `E001`（本人）、`AE0021`（前後緊接英數字） | 前兩者 `OTHER_EMPLOYEE_MENTIONED`；後兩者不觸發 |
+| RULE-10 | 重疊判斷：同時段；同一天上午 08:30–12:00 與下午 13:00–17:30；11:00–12:00 與 12:00–13:00（端點相接）；12/1～12/3 整段與 12/2 整天 | 重疊；不重疊；不重疊；重疊 |
+| RULE-11 | E001 已有 12/2 整天 APPROVED（病假），再送 12/2 整天特休（`submit` 用例；含 HTTP 端到端：不同 key 送兩次 12/2） | `OVERLAPPING_REQUEST`，轉人工、不預留；HTTP 第 2 筆 PENDING_REVIEW，特休 `reserved` = 8h |
+| RULE-12 | 既有的 12/2 是 E001 的 REJECTED／PENDING_REVIEW，或 E002 的 APPROVED | E001 送 12/2 照常 APPROVED |
+| RULE-13 | 查詢已核准申請時拋例外 | `INTERNAL_ERROR`，絕不 APPROVE、不預留 |
 
 ### M4 決策、fail-closed、預留 `DEC` / `CONC`（1.0h）
 
@@ -460,6 +467,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CONC-01 | E003 特休 8h；兩個執行緒同時各申請不同日 8h（SQLite 檔案 DB、各自連線） | 恰好 1 筆 APPROVED、1 筆 ESCALATE；`reserved` = 8 |
 | CONC-04 | 預留交易中途拋錯 | 回滾，`reserved` 不變，申請不為 APPROVED |
 | CONC-05 | 預留時版本衝突（確定性注入，不靠執行緒賽跑） | 衝突 1 次 → 重試後 APPROVED；連續衝突 2 次 → `CONCURRENT_UPDATE`、`PENDING_REVIEW`、本筆不預留 |
+| CONC-07 | SQLite：已有 E001 12/2 APPROVED（病假），直接呼叫 `approve_and_reserve` 核准 12/2 特休（餘額版本正確） | 拋 `OverlappingRequestError`；特休 `reserved` 不變、不新增申請 |
+| CONC-08 | 同一筆待審申請被核准後，另一位審核者帶著舊的 `version` 再核准一次（CONC-02 的情境，直接呼叫 `approve_and_reserve`） | 回傳 `False`（版本衝突），不拋 `OverlappingRequestError`，也不撞餘額 CHECK：交易內**先**確認申請仍是 PENDING_REVIEW 且版本相符，才查重疊、預留；只預留一次（Codex review P1） |
 | DEC-09 `[B]` | 每次決策 | 寫入 AuditLog |
 
 > DEC-08 的例外：寫入 REJECTED／PENDING_REVIEW 紀錄本身失敗（例如 DB 無法寫入）時，無法再記下 `INTERNAL_ERROR`，例外直接往外拋（M6 回 500）；此時不預留、也不會留下 APPROVED 紀錄。Clock 拋例外同理。
@@ -545,6 +554,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CONC-06 | 人工核准時可用餘額已不足 | 409，body 帶 `INSUFFICIENT_BALANCE`；申請維持 PENDING_REVIEW，預留不變 |
 | REV-01 | 核准沒有可預留資料的申請（`parsed` 或 `computed_minutes` 為空，例 `LLM_TIMEOUT`） | 422，維持 PENDING_REVIEW；只能駁回 |
 | REV-02 | 駁回 PENDING_REVIEW 申請，再用新 `version` 審一次 | 第一次 200、REJECTED、`decided_by` = 審核者、不預留；第二次 409 |
+| REV-03 | E001 先送 12/2 轉人工的申請，再送 12/2 自動核准的申請；M001 核准第一筆 | 409，body 帶 `OVERLAPPING_REQUEST`；第一筆維持 PENDING_REVIEW，特休 `reserved` = 8h |
 | SCALE-03 | fake parser，50 個並發 `POST`（隨機員工） | 無 500；每位員工 `reserved` ≤ 餘額；申請筆數 = 請求數 |
 
 ### M7 評估集 `EVAL`（1.5h，重點）

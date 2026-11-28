@@ -8,6 +8,10 @@ class DuplicateRequestError(Exception):
     """同一員工、同一 idempotency key 已有申請（兩個請求同時送出時，後寫入的那筆）。"""
 
 
+class OverlappingRequestError(Exception):
+    """預留交易內發現同一員工已核准的申請時段重疊（§5 重疊請假、§6.4）。"""
+
+
 @runtime_checkable
 class BalanceRepository(Protocol):
     def get(self, employee_id: str, leave_type: LeaveType) -> Balance | None: ...
@@ -35,10 +39,15 @@ class LeaveRequestRepository(Protocol):
         expected_request_version 為 None：送出時新增；
         為 int：審核時把 PENDING_REVIEW 改成 APPROVED。
         餘額或申請的版本不符 → 什麼都不寫、回傳 False；中途拋例外 → 回滾後往外拋。
+        同一交易內發現和同一員工已核准的申請時段重疊 → 回滾後拋 OverlappingRequestError。
         """
         ...
 
     def list_pending(self) -> list[LeaveRequest]: ...
+
+    def list_approved(self, employee_id: str) -> list[LeaveRequest]:
+        """該員工所有 APPROVED 的申請（§5 重疊請假）。"""
+        ...
 
 
 @dataclass(frozen=True)

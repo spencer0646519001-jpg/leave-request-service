@@ -13,7 +13,11 @@ from app.domain.models import LeaveRequest, Principal, Status
 from app.domain.policy import Action, can
 from app.domain.reason_codes import ReasonCode
 from app.ports.directory import Directory
-from app.ports.repositories import BalanceRepository, LeaveRequestRepository
+from app.ports.repositories import (
+    BalanceRepository,
+    LeaveRequestRepository,
+    OverlappingRequestError,
+)
 
 _RESERVE_ATTEMPTS = 2
 """餘額版本被別人改過（同時有人送出申請）時重試 1 次，與送出時相同（§6.4）。"""
@@ -72,9 +76,13 @@ class ReviewLeaveRequest:
                 raise MissingBalanceError(request.employee_id, parsed.leave_type)
             if balance.available_minutes < request.computed_minutes:
                 raise Conflict("可用餘額不足", ReasonCode.INSUFFICIENT_BALANCE)
-            if self._requests.approve_and_reserve(
-                approved, balance_version=balance.version, expected_request_version=version
-            ):
+            try:
+                reserved = self._requests.approve_and_reserve(
+                    approved, balance_version=balance.version, expected_request_version=version
+                )
+            except OverlappingRequestError:
+                raise Conflict("與已核准的申請時段重疊", ReasonCode.OVERLAPPING_REQUEST) from None
+            if reserved:
                 return replace(approved, version=version + 1)
             # 失敗可能是申請被別人審了，也可能只是餘額版本變了；前者直接 409，後者重試
             current = self._requests.get(request.id)

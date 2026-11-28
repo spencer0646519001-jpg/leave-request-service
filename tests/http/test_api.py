@@ -329,3 +329,36 @@ def test_rev_02_reject_then_rereview_409(make_api, second_action):
     assert api.stored_status(pending["id"]) == "REJECTED"
     assert api.get("H001", f"/leave-requests/{pending['id']}").json()["decided_by"] == "M001"
     assert api.reserved_minutes("E001") == 0
+
+
+# ---------- 重疊請假：RULE-11（端到端）、REV-03 ----------
+
+
+def test_rule_11_http_resubmit_same_day_with_new_key_escalates(make_api):
+    # 自我 review 時重現的 bug：換一個 Idempotency-Key 再送同一天，兩筆都核准，預留 16h
+    api = make_api(NEXT_WED_FULL_DAY)
+
+    first = api.submit("E001", "下週三請特休")
+    second = api.submit("E001", "下週三請特休")
+
+    assert first.json()["status"] == "APPROVED"
+    assert second.status_code == 201
+    assert second.json()["status"] == "PENDING_REVIEW"
+    assert second.json()["reasons"] == ["OVERLAPPING_REQUEST"]
+    annual = api.get("E001", "/balances/E001").json()["balances"]["annual"]
+    assert annual["reserved_hours"] == 8
+
+
+def test_rev_03_manual_approve_overlapping_409(make_api):
+    # 待審的不算重疊（第二筆照常自動核准）；主管再核准待審那筆時才擋下
+    api = make_api()
+    pending = api.submit_pending("E001")
+    api.parser.result = NEXT_WED_FULL_DAY
+    assert api.submit("E001").json()["status"] == "APPROVED"
+
+    response = api.review("M001", pending["id"], "approve", pending["version"])
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "OVERLAPPING_REQUEST"
+    assert api.stored_status(pending["id"]) == "PENDING_REVIEW"
+    assert api.reserved_minutes("E001") == 480, "只有自動核准的那筆有預留"
