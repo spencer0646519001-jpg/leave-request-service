@@ -160,7 +160,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | `leave_type` | `"annual" \| "sick" \| "personal" \| null` | 特休 / 病假 / 事假 |
 | `start` / `end` | ISO datetime \| null | Asia/Taipei |
 | `date_span` | str \| null | 原文日期片段 |
-| `stated_hours` | number \| null | 「上午半天」→ 3.5、「下午半天」→ 4.5（未指明上下午的「半天」如何處理：M2 開始前定案） |
+| `stated_hours` | number \| null | 「上午半天」→ 3.5、「下午半天」→ 4.5；未指明上下午的「半天」→ `stated_hours` 為 null，`ambiguities` 記一筆 → `PARSE_AMBIGUOUS` 轉人工 |
 | `reason` | str \| null | 原因（可能含健康資訊） |
 | `ambiguities` | list[str] | LLM 標出的不確定點 |
 
@@ -211,7 +211,17 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 ## 5. 業務規則與假設（全部寫進 README）
 
 - **日期基準**：相對時間以 `submitted_at` 為基準，Asia/Taipei；指定日期以指定為準，無年份推最近的未來日期；「下週X」= 下一個日曆週（週一起算）的週X；程式依 `date_span` 重算並比對。
-- **可重算語法**：今天、明天、後天、這週X、下週X、M/D、M月D日；其他 → `DATE_UNVERIFIED`。
+- **可重算語法**：今天、明天、後天、這週X、下週X（X = 一～日）、M/D、M月D日；其他 → `DATE_UNVERIFIED`。
+  - 解析從嚴：span 只能由上述說法、空白和「到／至」組成，多出任何字（例「下星期三」「下週三下午」）→ `DATE_UNVERIFIED`；不存在的日期（例 2/30）→ `DATE_UNVERIFIED`；`date_span` 為 null → `DATE_UNVERIFIED`。
+  - 無年份 M/D 等於申請當天 → 算當天。
+  - 區間：`<單日> 到 <單日>`、`<單日> 至 <單日>`，兩端各自重算，前段比對 `start` 的日期、後段比對 `end` 的日期。
+  - 單日：`start`、`end` 的日期都要等於重算結果。
+  - 同一段有兩個日期說法、沒有用「到／至」連接：結果不同 → `DATE_CONFLICT`；結果相同（例「下週三 12/2」）→ 接受。
+  - `start`／`end` 為 null → `PARSE_NO_DATE`。`DATE_IN_PAST` 以 LLM 的 `start` 日期判斷，早於申請當天才算。`INVALID_RANGE`：`end <= start`。
+  - 日期驗證回傳所有符合的 reason，優先順序由決策層（M4）決定。
+- **待出題主管確認的設定值**（改 `.env` 即可，程式不寫死）：
+  - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M4、M6 讀取。
+  - `LEAVE_UNIT_MINUTES`：最小請假單位，正整數，預設 `1`。內部一律以分鐘儲存。時數不是單位整數倍時的處理：M3 開始前定案。M3 讀取。
 - **工作時間**：08:30–17:30，午休 12:00–13:00，每日 8h；上午半天 08:30–12:00（3.5h）、下午半天 13:00–17:30（4.5h）。上班時段以外（含午休）的時間不計入，例：12/2 11:00 → 14:00 = 2h。
 - **上班日**：以行政院人事行政總處「政府行政機關辦公日曆表」為準（含補班日），不以星期幾判斷。
 - **假別**：特休、病假、事假。
@@ -376,6 +386,20 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DATE-09 | 11/24 | end ≤ start | `INVALID_RANGE` |
 | DATE-10 | 11/24 | span「月底」 | `DATE_UNVERIFIED` |
 | DATE-11 | 11/26（四） | span「這週三」 | `DATE_IN_PAST` |
+| DATE-12 | 11/24 | 「今天」 | 11/24 |
+| DATE-13 | 11/24 | 「後天」 | 11/26 |
+| DATE-14 | 11/24 | 「12月5日」 | 2026-12-05 |
+| DATE-15 | 11/24 | 「11/24」 | 2026-11-24 |
+| DATE-16 | 11/24 | span「12/4 到 12/7」、LLM 12/4→12/7 | 通過（無 reason） |
+| DATE-17 | 11/24 | span「12/4 到 12/7」、LLM end 12/8 | `DATE_MISMATCH` |
+
+設定值 `CFG`（§5「待出題主管確認的設定值」）：
+
+| AC | 輸入 | 預期 |
+|---|---|---|
+| CFG-01 | 未設定 `DECISION_MODE`、`LEAVE_UNIT_MINUTES` | `auto`、`1` |
+| CFG-02 | `DECISION_MODE=foo` | 啟動報錯（fail-closed） |
+| CFG-03 | `LEAVE_UNIT_MINUTES=0` | 啟動報錯（fail-closed） |
 
 ### M3 餘額與規則 `BAL` / `RULE`（0.75h）
 
