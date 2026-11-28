@@ -1,7 +1,8 @@
-"""CONC-04、CONC-07：approve_and_reserve 的預留與寫入申請在同一交易（spec §6.4、§8 M4）。"""
+"""CONC-04、CONC-07、CONC-08：approve_and_reserve 的預留與寫入申請在同一交易（spec §6.4）。"""
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -110,3 +111,26 @@ def test_conc_07_overlap_checked_inside_reserve_transaction(db: Path):
         ).fetchone()
     assert (row["reserved_minutes"], row["version"]) == (0, 0), "回滾，特休沒有預留"
     assert repo.get(annual.id) is None
+
+
+def test_conc_08_second_approve_of_same_request_is_version_conflict_not_overlap(db: Path):
+    # 兩位審核者同時核准同一筆（CONC-02 的情境）：後到的那位要拿到版本衝突（False），
+    # 不能把「已被核准的自己」當成重疊的申請（Codex review eaccff6 P1）
+    repo = SqliteRequestRepo(db)
+    pending = replace(
+        e003_full_day_1202("R1", LeaveType.ANNUAL), status=Status.PENDING_REVIEW, decided_by=SYSTEM
+    )
+    repo.add(pending)
+    approved = replace(pending, status=Status.APPROVED, decided_by="M002")
+    assert repo.approve_and_reserve(approved, balance_version=0, expected_request_version=0)
+
+    second = replace(approved, decided_by="H001")
+    assert repo.approve_and_reserve(second, balance_version=1, expected_request_version=0) is False
+
+    with closing(connect(db)) as conn:
+        reserved = conn.execute(
+            "SELECT reserved_minutes FROM balances"
+            " WHERE employee_id = 'E003' AND leave_type = 'annual'"
+        ).fetchone()[0]
+    assert reserved == 480, "只預留一次"
+    assert repo.get("R1").decided_by == "M002"

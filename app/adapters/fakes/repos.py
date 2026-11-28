@@ -73,9 +73,6 @@ class InMemoryRequestRepo:
             balance = balances._rows.get(key)
             if balance is None or balance.version != balance_version:
                 return False
-            parsed = request.parsed
-            if overlaps(parsed.start, parsed.end, self.list_approved(request.employee_id)):
-                raise OverlappingRequestError(request.id)
             if expected_request_version is None:
                 if request.id in self._rows:
                     raise ValueError(f"request {request.id} already exists")
@@ -90,6 +87,10 @@ class InMemoryRequestRepo:
                 ):
                     return False
                 stored = replace(request, version=expected_request_version + 1)
+            # 申請狀態確認之後才查重疊：已被別人核准的自己是版本衝突，不是重疊（CONC-08）
+            parsed = request.parsed
+            if overlaps(parsed.start, parsed.end, self.list_approved(request.employee_id)):
+                raise OverlappingRequestError(request.id)
             # 檢查都通過才寫入，兩邊一起改，不會只改一半
             balances._rows[key] = replace(
                 balance,

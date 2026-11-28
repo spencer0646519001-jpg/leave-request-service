@@ -78,6 +78,12 @@ class SqliteRequestRepo:
         leave_type, minutes = request.reservation()
         try:
             with closing(self._connect(self._path)) as conn, transaction(conn):
+                # 審核：先確認申請仍是待審、版本相符。已被別人核准是版本衝突，
+                # 不能先撞到重疊檢查或餘額 CHECK（CONC-08）
+                if expected_request_version is not None and not _is_pending_at(
+                    conn, request.id, expected_request_version
+                ):
+                    raise _VersionConflict
                 # BEGIN IMMEDIATE 已拿到寫入鎖：這裡讀到的已核准申請，交易結束前不會變（§6.4）
                 parsed = request.parsed
                 if overlaps(parsed.start, parsed.end, _approved_of(conn, request.employee_id)):
@@ -130,6 +136,14 @@ class SqliteRequestRepo:
     def list_approved(self, employee_id: str) -> list[LeaveRequest]:
         with closing(self._connect(self._path)) as conn:
             return _approved_of(conn, employee_id)
+
+
+def _is_pending_at(conn: sqlite3.Connection, request_id: str, version: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM leave_requests WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'",
+        (request_id, version),
+    ).fetchone()
+    return row is not None
 
 
 def _approved_of(conn: sqlite3.Connection, employee_id: str) -> list[LeaveRequest]:

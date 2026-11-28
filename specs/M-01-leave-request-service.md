@@ -468,6 +468,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | CONC-04 | 預留交易中途拋錯 | 回滾，`reserved` 不變，申請不為 APPROVED |
 | CONC-05 | 預留時版本衝突（確定性注入，不靠執行緒賽跑） | 衝突 1 次 → 重試後 APPROVED；連續衝突 2 次 → `CONCURRENT_UPDATE`、`PENDING_REVIEW`、本筆不預留 |
 | CONC-07 | SQLite：已有 E001 12/2 APPROVED（病假），直接呼叫 `approve_and_reserve` 核准 12/2 特休（餘額版本正確） | 拋 `OverlappingRequestError`；特休 `reserved` 不變、不新增申請 |
+| CONC-08 | 同一筆待審申請被核准後，另一位審核者帶著舊的 `version` 再核准一次（CONC-02 的情境，直接呼叫 `approve_and_reserve`） | 回傳 `False`（版本衝突），不拋 `OverlappingRequestError`，也不撞餘額 CHECK：交易內**先**確認申請仍是 PENDING_REVIEW 且版本相符，才查重疊、預留；只預留一次（Codex review P1） |
 | DEC-09 `[B]` | 每次決策 | 寫入 AuditLog |
 
 > DEC-08 的例外：寫入 REJECTED／PENDING_REVIEW 紀錄本身失敗（例如 DB 無法寫入）時，無法再記下 `INTERNAL_ERROR`，例外直接往外拋（M6 回 500）；此時不預留、也不會留下 APPROVED 紀錄。Clock 拋例外同理。
