@@ -1,0 +1,180 @@
+"""BAL-01～06、RULE-01～07：餘額與規則（spec §5、§8 M3）。"""
+
+from dataclasses import replace
+from datetime import datetime
+
+import pytest
+
+from app.adapters.fakes.clock import TAIPEI
+from app.adapters.fakes.seed import BALANCES, EMPLOYEES
+from app.domain.dates import validate_dates
+from app.domain.errors import MissingBalanceError
+from app.domain.models import Balance, Employee, LeaveType, Minutes, ParsedRequest
+from app.domain.reason_codes import ReasonCode
+from app.domain.rules import Finding, check_rules
+
+
+def at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, month, day, hour, minute, tzinfo=TAIPEI)
+
+
+SUBMITTED_1124 = at(11, 24, 9)
+WED_1202_START = at(12, 2, 8, 30)
+WED_1202_END = at(12, 2, 17, 30)
+
+
+def employee(employee_id: str) -> Employee:
+    return next(e for e in EMPLOYEES if e.id == employee_id)
+
+
+def balance(employee_id: str, leave_type: LeaveType) -> Balance:
+    return next(b for b in BALANCES if (b.employee_id, b.leave_type) == (employee_id, leave_type))
+
+
+def request(
+    leave_type: LeaveType,
+    start: datetime,
+    end: datetime,
+    stated_hours: float | None = None,
+) -> ParsedRequest:
+    return ParsedRequest(leave_type=leave_type, start=start, end=end, stated_hours=stated_hours)
+
+
+def run(
+    employee_id: str,
+    leave_type: LeaveType,
+    minutes: int,
+    start: datetime = WED_1202_START,
+    end: datetime = WED_1202_END,
+    submitted_at: datetime = SUBMITTED_1124,
+    stated_hours: float | None = None,
+    balance_row: Balance | None = None,
+) -> tuple[Finding, ...]:
+    return check_rules(
+        request(leave_type, start, end, stated_hours),
+        submitted_at,
+        Minutes(minutes),
+        employee(employee_id),
+        balance_row or balance(employee_id, leave_type),
+    )
+
+
+def codes(findings: tuple[Finding, ...]) -> list[ReasonCode]:
+    return [f.code for f in findings]
+
+
+def test_bal_01_enough_annual_passes():
+    assert run("E001", LeaveType.ANNUAL, 4 * 60) == ()
+
+
+def test_bal_02_exactly_equal_passes():
+    assert run("E003", LeaveType.ANNUAL, 8 * 60) == ()
+
+
+def test_bal_03_shortfall_message_in_hours():
+    findings = run("E003", LeaveType.ANNUAL, 12 * 60)
+
+    assert codes(findings) == [ReasonCode.INSUFFICIENT_BALANCE]
+    assert "差 4 小時" in findings[0].message
+
+
+def test_bal_04_reserved_reduces_available():
+    reserved = replace(balance("E003", LeaveType.ANNUAL), reserved_minutes=Minutes(4 * 60))
+
+    findings = run("E003", LeaveType.ANNUAL, 8 * 60, balance_row=reserved)
+
+    assert codes(findings) == [ReasonCode.INSUFFICIENT_BALANCE]
+
+
+def test_bal_05_unknown_employee():
+    findings = check_rules(
+        request(LeaveType.ANNUAL, at(12, 2, 8, 30), at(12, 2, 17, 30)),
+        SUBMITTED_1124,
+        Minutes(8 * 60),
+        None,
+        None,
+    )
+
+    assert codes(findings) == [ReasonCode.UNKNOWN_EMPLOYEE]
+
+
+def test_bal_06_missing_balance_row_raises():
+    with pytest.raises(MissingBalanceError):
+        check_rules(
+            request(LeaveType.ANNUAL, at(12, 2, 8, 30), at(12, 2, 17, 30)),
+            SUBMITTED_1124,
+            Minutes(8 * 60),
+            employee("E001"),
+            None,
+        )
+
+
+def test_rule_01_annual_next_calendar_day_passes():
+    findings = run(
+        "E001",
+        LeaveType.ANNUAL,
+        8 * 60,
+        start=at(11, 25, 8, 30),
+        end=at(11, 25, 17, 30),
+        submitted_at=at(11, 24, 17),
+    )
+
+    assert findings == ()
+
+
+def test_rule_02_annual_same_day_later_time_rejected():
+    findings = run(
+        "E001",
+        LeaveType.ANNUAL,
+        270,
+        start=at(11, 24, 13),
+        end=at(11, 24, 17, 30),
+        submitted_at=at(11, 24, 8),
+    )
+
+    assert codes(findings) == [ReasonCode.ANNUAL_NOTICE_VIOLATION]
+
+
+def test_rule_03_sick_same_day_passes():
+    findings = run("E001", LeaveType.SICK, 270, start=at(11, 24, 13), end=at(11, 24, 17, 30))
+
+    assert findings == ()
+
+
+def test_rule_04_sick_past_date_escalates_via_date_validation():
+    parsed = request(LeaveType.SICK, at(11, 23, 8, 30), at(11, 23, 17, 30))
+
+    rule_codes = codes(
+        check_rules(
+            parsed,
+            SUBMITTED_1124,
+            Minutes(8 * 60),
+            employee("E001"),
+            balance("E001", LeaveType.SICK),
+        )
+    )
+
+    assert ReasonCode.DATE_IN_PAST not in rule_codes
+    assert ReasonCode.DATE_IN_PAST in [*validate_dates(parsed, SUBMITTED_1124), *rule_codes]
+
+
+def test_rule_05_personal_same_day_passes():
+    findings = run("E001", LeaveType.PERSONAL, 270, start=at(11, 24, 13), end=at(11, 24, 17, 30))
+
+    assert findings == ()
+
+
+@pytest.mark.parametrize(
+    ("stated_hours", "minutes", "mismatch"),
+    [(4, 8 * 60, True), (3.5, 210, False)],
+)
+def test_rule_06_stated_hours_cross_check(stated_hours, minutes, mismatch):
+    findings = run("E001", LeaveType.ANNUAL, minutes, stated_hours=stated_hours)
+
+    assert (ReasonCode.HOURS_MISMATCH in codes(findings)) is mismatch
+
+
+def test_rule_07_zero_hours():
+    findings = run("E001", LeaveType.ANNUAL, 0, start=at(12, 5, 8, 30), end=at(12, 5, 17, 30))
+
+    assert codes(findings) == [ReasonCode.ZERO_HOURS]
