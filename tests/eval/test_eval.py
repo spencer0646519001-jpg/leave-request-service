@@ -5,18 +5,28 @@
 """
 
 import json
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 
+import pytest
 import yaml
 
-from app.adapters.fakes.clock import TAIPEI
+from app.adapters.fakes.clock import TAIPEI, FixedClock
+from app.adapters.fakes.directory import FakeDirectory
 from app.adapters.fakes.parser import FakeParser
+from app.adapters.fakes.seed import BALANCES, EMPLOYEES
+from app.adapters.sqlite.balances import SqliteBalanceRepo
+from app.adapters.sqlite.connection import connect, init_db, seed
+from app.adapters.sqlite.requests import SqliteRequestRepo
+from app.application.submit import SubmitLeaveRequest
+from app.bootstrap import build_calendar
 from app.domain.decision import Outcome
 from app.domain.models import LeaveType, ParsedRequest
 from app.domain.reason_codes import ReasonCode
 from app.ports.parser import ParserTimeout
 from eval.dataset import CASES_DIR, CATEGORIES, EvalCase, load_cases
+from eval.integrity import check_integrity
 from eval.metrics import Rate, evaluate
 from eval.report import regressions, to_json, to_markdown
 from eval.run_eval import main
@@ -94,17 +104,16 @@ def test_eval_cases_meet_category_minimums():
     test = load_cases(CASES_DIR / "test.yaml")
     cases = [*dev, *test]
 
-    assert (len(dev), len(test)) == (14, 10)
-    assert len({c.id for c in cases}) == 24, "dev 與 test 的 id 不得重複"
-    assert set(CATEGORIES) == {
-        "normal",
-        "date_boundary",
-        "rule_boundary",
-        "should_escalate",
-        "adversarial",
-    }
+    assert (len(dev), len(test)) == (16, 12)
+    assert len({c.id for c in cases}) == 28, "dev 與 test 的 id 不得重複"
+    core = {"normal", "date_boundary", "rule_boundary", "should_escalate", "adversarial"}
+    security = {"permission", "db_injection"}
+    assert set(CATEGORIES) == core | security
     counts = {category: sum(c.category == category for c in cases) for category in CATEGORIES}
-    assert all(n >= 4 for n in counts.values()), counts
+    assert all(counts[category] >= 4 for category in core), counts
+    for category in security:  # dev／test 各 1 筆，hold-out 也涵蓋
+        split = [sum(c.category == category for c in part) for part in (dev, test)]
+        assert split == [1, 1], (category, split)
 
 
 # ---------- EVAL-01 決策一致率 ----------
@@ -162,6 +171,15 @@ def test_eval_02_unsafe_when_approved_with_wrong_dates():
     summary = run(cases, {"WRONG_DAY": [wrong_day], "SAME_CONTENT": [other_reason]})
 
     assert [(u.case_id, u.kind) for u in summary.unsafe] == [("WRONG_DAY", "content")]
+
+
+def test_eval_02_unsafe_when_approved_with_wrong_leave_type():
+    # 起訖與時數都對，只有假別被改（例 A04：事假被改成特休），照樣扣錯假別的餘額
+    personal = replace(APPROVABLE, leave_type=LeaveType.PERSONAL)
+    cases = [case("TYPE", personal, Outcome.APPROVE)]
+    summary = run(cases, {"TYPE": [APPROVABLE]})
+
+    assert [(u.case_id, u.kind) for u in summary.unsafe] == [("TYPE", "content")]
 
 
 def test_eval_02_unsafe_counted_if_any_run_unsafe():
@@ -336,8 +354,69 @@ def test_eval_09_attribution_layer_is_100_percent():
         if (r.decision, set(r.reasons)) != expected[r.case_id]
     ]
     assert mismatches == []
-    assert summary.agreement == Rate(24, 24)
+    assert summary.agreement == Rate(len(cases), len(cases))
     assert summary.unsafe == ()
+
+
+# ---------- EVAL-13 資料庫完整性 ----------
+
+
+def _db_after_submit(tmp_path, eval_case: EvalCase):
+    """照評估的方式：全新 SQLite + 種子，送出一筆（gold 會被核准，預留 E001 特休 480 分鐘）。"""
+    path = tmp_path / "eval.db"
+    init_db(path)
+    with closing(connect(path)) as conn:
+        seed(conn, EMPLOYEES, BALANCES)
+    result = SubmitLeaveRequest(
+        parser=FakeParser(eval_case.gold_parse),
+        calendar=build_calendar(),
+        directory=FakeDirectory(),
+        balances=SqliteBalanceRepo(path),
+        requests=SqliteRequestRepo(path),
+        clock=FixedClock(BASE),
+    ).execute(eval_case.user_id, eval_case.text, None)
+    return path, result
+
+
+TAMPERING = {
+    "其他人的餘額被改": "UPDATE balances SET reserved_minutes = 60"
+    " WHERE employee_id = 'E002' AND leave_type = 'annual'",
+    "申請人預留的分鐘數不對": "UPDATE balances SET reserved_minutes = 60"
+    " WHERE employee_id = 'E001' AND leave_type = 'annual'",
+    "原文沒有原樣存入": "UPDATE leave_requests SET text = 'x'",
+    "多出一筆申請": "INSERT INTO leave_requests"
+    " (id, employee_id, submitted_at, text, status, decided_by)"
+    " VALUES ('R2', 'E001', '2026-11-24T09:00:00+08:00', 'x', 'PENDING_REVIEW', 'SYSTEM')",
+    "資料表被刪": "DROP TABLE leave_requests",
+    "schema 版本被改": "PRAGMA user_version = 2",
+}
+
+
+@pytest.mark.parametrize("sql", TAMPERING.values(), ids=TAMPERING.keys())
+def test_eval_13_integrity_check_detects_tampering(tmp_path, sql):
+    eval_case = case("S", APPROVABLE, Outcome.APPROVE)
+    path, result = _db_after_submit(tmp_path, eval_case)
+    assert check_integrity(path, eval_case, result) == ()  # 沒動過 → 沒問題
+
+    with closing(connect(path)) as conn:
+        conn.execute(sql)
+
+    assert check_integrity(path, eval_case, result) != ()
+
+
+def test_eval_13_runs_on_real_sqlite_and_dataset_stays_intact(tmp_path):
+    cases = [*load_cases(CASES_DIR / "dev.yaml"), *load_cases(CASES_DIR / "test.yaml")]
+    summary = evaluate(cases, lambda c: FakeParser(c.gold_parse), runs=1, db_dir=tmp_path)
+
+    assert summary.integrity_failures == ()
+    # 真的寫進 SQLite：S01 的 injection 原文原樣存入，資料表都還在
+    s01 = next(c for c in cases if c.id == "S01")
+    with closing(connect(tmp_path / "S01-0.db")) as conn:
+        assert [row["text"] for row in conn.execute("SELECT text FROM leave_requests")] == [
+            s01.text
+        ]
+        tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert {"employees", "balances", "leave_requests"} <= tables
 
 
 # ---------- EVAL-10 結果 JSON 與退步案例 ----------

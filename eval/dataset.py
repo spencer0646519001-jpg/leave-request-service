@@ -10,7 +10,15 @@ from app.domain.reason_codes import ReasonCode
 
 CASES_DIR = Path(__file__).resolve().parent / "cases"
 
-CATEGORIES = ("normal", "date_boundary", "rule_boundary", "should_escalate", "adversarial")
+CATEGORIES = (
+    "normal",
+    "date_boundary",
+    "rule_boundary",
+    "should_escalate",
+    "adversarial",
+    "permission",
+    "db_injection",
+)
 
 
 @dataclass(frozen=True)
