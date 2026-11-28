@@ -411,10 +411,11 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | BAL-03 | E003 特休 12h | `INSUFFICIENT_BALANCE`，message 含「差 4 小時」 |
 | BAL-04 | E003 特休已預留 4h，再申請 8h | `INSUFFICIENT_BALANCE` |
 | BAL-05 | E999 | `UNKNOWN_EMPLOYEE` |
-| RULE-01 | 特休，submitted 11/24，start 11/25 | PASS |
-| RULE-02 | 特休，submitted 11/24，start 11/24 | `ANNUAL_NOTICE_VIOLATION` |
+| BAL-06 | 員工在名錄，但查不到該假別的餘額列 | 拋例外（資料錯誤；M4 轉為 `INTERNAL_ERROR`），不得當成餘額 0 或略過檢查 |
+| RULE-01 | 特休，submitted 11/24 17:00，start 11/25 08:30 | PASS（以日曆日計，不要求滿 24 小時） |
+| RULE-02 | 特休，submitted 11/24 08:00，start 11/24 13:00 | `ANNUAL_NOTICE_VIOLATION` |
 | RULE-03 | 病假，start = 當天 | PASS |
-| RULE-04 | 病假，start = 前一天 | `DATE_IN_PAST` |
+| RULE-04 | 病假，start = 前一天 | `DATE_IN_PAST`（由 M2 `validate_dates` 產生，規則層不重複產生；以「日期驗證 + 規則」合併結果測試） |
 | RULE-05 | 事假，餘額足夠 | PASS |
 | RULE-06 | stated 4，計算 8 | `HOURS_MISMATCH` |
 | RULE-07 | 計算 0 | `ZERO_HOURS` |
