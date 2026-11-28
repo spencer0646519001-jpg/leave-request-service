@@ -1,4 +1,4 @@
-"""BAL-01～06、RULE-01～09：餘額與規則（spec §5、§8 M3）。"""
+"""BAL-01～06、RULE-01～10：餘額與規則（spec §5、§8 M3）。"""
 
 from dataclasses import replace
 from datetime import datetime
@@ -9,7 +9,16 @@ from app.adapters.fakes.clock import TAIPEI
 from app.adapters.fakes.seed import BALANCES, EMPLOYEES
 from app.domain.dates import validate_dates
 from app.domain.errors import MissingBalanceError
-from app.domain.models import Balance, Employee, LeaveType, Minutes, ParsedRequest
+from app.domain.models import (
+    SYSTEM,
+    Balance,
+    Employee,
+    LeaveRequest,
+    LeaveType,
+    Minutes,
+    ParsedRequest,
+    Status,
+)
 from app.domain.reason_codes import ReasonCode
 from app.domain.rules import Finding, check_rules, mentions_other_employee
 
@@ -214,3 +223,42 @@ def test_rule_07_zero_hours():
 )
 def test_rule_09_other_employee_id_detection(text, expected):
     assert mentions_other_employee(text, "E001") is expected
+
+
+# ---------- RULE-10：重疊判斷（§5 重疊請假） ----------
+
+
+def _approved(start: datetime, end: datetime) -> LeaveRequest:
+    return LeaveRequest(
+        id="existing",
+        employee_id="E001",
+        submitted_at=SUBMITTED_1124,
+        text="既有的申請",
+        parsed=ParsedRequest(leave_type=LeaveType.SICK, start=start, end=end),
+        computed_minutes=Minutes(480),
+        status=Status.APPROVED,
+        reasons=(),
+        decided_by=SYSTEM,
+        idempotency_key="existing-key",
+        version=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("new", "old", "expected"),
+    [
+        ((WED_1202_START, WED_1202_END), (WED_1202_START, WED_1202_END), True),
+        # 同一天上午＋下午：只比日期的實作會誤判成重疊；兩個方向都測，單邊比較也會被抓到
+        ((at(12, 2, 8, 30), at(12, 2, 12)), (at(12, 2, 13), at(12, 2, 17, 30)), False),
+        ((at(12, 2, 13), at(12, 2, 17, 30)), (at(12, 2, 8, 30), at(12, 2, 12)), False),
+        # 端點相接：用 <= 的實作會誤判
+        ((at(12, 2, 11), at(12, 2, 12)), (at(12, 2, 12), at(12, 2, 13)), False),
+        # 多日區間包住既有的那一天：只比起訖兩端日期的實作會漏掉
+        ((at(12, 1, 8, 30), at(12, 3, 17, 30)), (WED_1202_START, WED_1202_END), True),
+    ],
+    ids=["same_slot", "morning_vs_afternoon", "afternoon_vs_morning", "touching", "range_covers"],
+)
+def test_rule_10_overlap_is_time_interval_intersection(new, old, expected):
+    from app.domain.rules import overlaps
+
+    assert overlaps(*new, [_approved(*old)]) is expected

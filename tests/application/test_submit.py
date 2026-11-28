@@ -1,4 +1,4 @@
-"""DEC-01～08、CONC-01、CONC-05、LLM-11：送出申請的決策、fail-closed 與預留（spec §6.4、§8 M4）。"""
+"""DEC-01～08、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
 
 import threading
 from contextlib import closing
@@ -358,3 +358,77 @@ def test_conc_01_two_threads_one_approved(tmp_path: Path):
     # 沒有樂觀鎖時，第二筆 UPDATE 會被 DB 的 CHECK 擋下 → INTERNAL_ERROR，這裡會抓到
     assert loser.reasons == (ReasonCode.INSUFFICIENT_BALANCE,)
     assert SqliteBalanceRepo(db).get("E003", LeaveType.ANNUAL).reserved_minutes == 480
+
+
+# ---------- RULE-11～13：重疊請假（§5 重疊請假） ----------
+
+
+def put_existing(world: World, owner: str, status: Status, leave_type: LeaveType) -> None:
+    """直接寫入一筆既有的 12/2 整天申請；APPROVED 走 approve_and_reserve，預留照實發生。"""
+    existing = LeaveRequest(
+        id=f"existing-{owner}-{status}",
+        employee_id=owner,
+        submitted_at=FixedClock().now(),
+        text="既有的 12/2 申請",
+        parsed=replace(NEXT_WED_FULL_DAY, leave_type=leave_type),
+        computed_minutes=Minutes(480),
+        status=status,
+        reasons=(),
+        decided_by=SYSTEM,
+        idempotency_key=f"existing-key-{owner}-{status}",
+        version=0,
+    )
+    if status is Status.APPROVED:
+        version = world.balance_store.get(owner, leave_type).version
+        assert world.requests.approve_and_reserve(
+            existing, balance_version=version, expected_request_version=None
+        )
+    else:
+        world.requests.add(existing)
+
+
+def test_rule_11_overlapping_approved_request_escalates_without_reservation():
+    # 既有的是病假、新送的是特休：只比對同一假別的實作會漏掉
+    world = World(NEXT_WED_FULL_DAY)
+    put_existing(world, "E001", Status.APPROVED, LeaveType.SICK)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.OVERLAPPING_REQUEST,)
+    assert world.reserved("E001", LeaveType.ANNUAL) == 0
+    assert world.reserved("E001", LeaveType.SICK) == 480, "既有的預留不變"
+
+
+@pytest.mark.parametrize(
+    ("owner", "status", "leave_type"),
+    [
+        ("E001", Status.REJECTED, LeaveType.SICK),
+        ("E001", Status.PENDING_REVIEW, LeaveType.SICK),
+        ("E002", Status.APPROVED, LeaveType.PERSONAL),  # E002 沒有病假餘額，用事假
+    ],
+    ids=["own_rejected", "own_pending", "other_employee_approved"],
+)
+def test_rule_12_non_approved_or_others_requests_do_not_count(
+    owner: str, status: Status, leave_type: LeaveType
+):
+    world = World(NEXT_WED_FULL_DAY)
+    put_existing(world, owner, status, leave_type)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.APPROVED
+    assert result.reasons == ()
+    assert world.reserved("E001", LeaveType.ANNUAL) == 480
+
+
+def test_rule_13_overlap_lookup_failure_never_approves():
+    # 沒有注入時，這筆會被核准（同 DEC-08）
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = Exploding(world.requests, "list_approved")
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
+    assert world.reserved("E001") == 0
