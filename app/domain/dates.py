@@ -44,27 +44,27 @@ def resolve_span(span: str, today: date) -> DateRange | ReasonCode:
 
 def validate_dates(parsed: ParsedRequest, submitted_at: datetime) -> tuple[ReasonCode, ...]:
     """回傳所有符合的日期 reason；沒有問題時回傳 ()。優先順序由決策層決定。"""
-    if parsed.start is None or parsed.end is None:
-        return (ReasonCode.PARSE_NO_DATE,)
-
     today = submitted_at.astimezone(TAIPEI).date()
-    start_day = parsed.start.astimezone(TAIPEI).date()
-    end_day = parsed.end.astimezone(TAIPEI).date()
     reasons: list[ReasonCode] = []
 
+    resolved: DateRange | ReasonCode = ReasonCode.DATE_UNVERIFIED
+    if parsed.date_span is not None:
+        resolved = resolve_span(parsed.date_span, today)
+    if isinstance(resolved, ReasonCode):
+        reasons.append(resolved)
+
+    if parsed.start is None or parsed.end is None:
+        reasons.append(ReasonCode.PARSE_NO_DATE)
+        return tuple(reasons)
+
+    start_day = parsed.start.astimezone(TAIPEI).date()
+    end_day = parsed.end.astimezone(TAIPEI).date()
     if parsed.end <= parsed.start:
         reasons.append(ReasonCode.INVALID_RANGE)
     if start_day < today:
         reasons.append(ReasonCode.DATE_IN_PAST)
-
-    if parsed.date_span is None:
-        reasons.append(ReasonCode.DATE_UNVERIFIED)
-    else:
-        resolved = resolve_span(parsed.date_span, today)
-        if isinstance(resolved, ReasonCode):
-            reasons.append(resolved)
-        elif resolved != DateRange(start=start_day, end=end_day):
-            reasons.append(ReasonCode.DATE_MISMATCH)
+    if isinstance(resolved, DateRange) and resolved != DateRange(start=start_day, end=end_day):
+        reasons.append(ReasonCode.DATE_MISMATCH)
 
     return tuple(reasons)
 
