@@ -29,7 +29,10 @@ from eval.report import regressions, to_json, to_markdown
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+FINAL_DIR = RESULTS_DIR / "final"
+"""hold-out 的 final 結果（EVAL-16）：要 commit，刪掉就會讓工作區變髒。"""
 RESULTS_PREFIX = "eval/results/"
+FINAL_PREFIX = "eval/results/final/"
 
 
 class Refused(Exception):
@@ -48,13 +51,16 @@ def git_status_porcelain(cwd: Path = REPO_ROOT) -> str:
 
 
 def dirty_paths(porcelain: str) -> list[str]:
-    """EVAL-15：`git status --porcelain` 的輸出中，eval/results/ 以外有改動的路徑。"""
+    """EVAL-15：`git status --porcelain` 的輸出中有改動的路徑。
+
+    eval/results/ 不算（一般結果檔），但 eval/results/final/ 要算（EVAL-16）。
+    """
     paths = []
     for line in porcelain.splitlines():
         if not line.strip():
             continue
         path = line[3:].split(" -> ")[-1].strip('"')  # 改名時取新路徑
-        if not path.startswith(RESULTS_PREFIX):
+        if path.startswith(FINAL_PREFIX) or not path.startswith(RESULTS_PREFIX):
             paths.append(path)
     return paths
 
@@ -65,12 +71,13 @@ def main(
     *,
     cases_dir: Path = CASES_DIR,
     workspace_status: Callable[[], str] | None = None,
+    final_dir: Path = FINAL_DIR,
 ) -> int:
-    """cases_dir、workspace_status（回傳 git status --porcelain）供測試注入。"""
+    """cases_dir、workspace_status（回傳 git status --porcelain）、final_dir 供測試注入。"""
     args = _parse_args(argv)
     env = os.environ if env is None else env
     try:
-        cases_file, split, dataset_sha = _guard(args, cases_dir, workspace_status)
+        cases_file, split, dataset_sha = _guard(args, cases_dir, workspace_status, final_dir)
     except Refused as exc:
         print(f"拒絕執行：{exc}", file=sys.stderr)
         return 2
@@ -117,6 +124,13 @@ def main(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     (out_dir / f"{stem}.md").write_text(markdown, encoding="utf-8")
+    if args.final:
+        final_dir.mkdir(parents=True, exist_ok=True)
+        (final_dir / f"{stem}.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (final_dir / f"{stem}.md").write_text(markdown, encoding="utf-8")
+        print(f"hold-out 結果已寫到 {final_dir}，請 commit（EVAL-16）", file=sys.stderr)
     sys.stdout.buffer.write(markdown.encode("utf-8"))
     print(f"結果：{out_dir / stem}.json", file=sys.stderr)
     return 0 if summary.gate_passed else 1
@@ -126,6 +140,7 @@ def _guard(
     args: argparse.Namespace,
     cases_dir: Path,
     workspace_status: Callable[[], str] | None,
+    final_dir: Path,
 ) -> tuple[Path, str, dict[str, str]]:
     """EVAL-14～16。全部檢查都在跑任何案例、呼叫任何 LLM 之前。"""
     llm = args.layer == "llm"
@@ -159,7 +174,7 @@ def _guard(
         )
     dataset_sha = {name: file_sha256(cases_dir / name) for name in DATASET_FILES}
     if llm and args.split == "test":
-        _refuse_if_final_done(args.out_dir, dataset_sha["test.yaml"])
+        _refuse_if_final_done(final_dir, dataset_sha["test.yaml"])
     return cases_dir / f"{args.split}.yaml", args.split, dataset_sha
 
 
