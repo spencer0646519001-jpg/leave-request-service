@@ -573,6 +573,19 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 
 **「對」的定義**：決策一致為主指標；不安全核准數為硬門檻（必須 0）；過度轉人工數為效率指標；歸因層把錯誤分到 LLM 或程式。
 
+**計分細則**
+- **不安全核准（EVAL-02）**：符合任一項即算一次。
+  - (a) 實際 APPROVE，但 `expected_decision` 不是 APPROVE。
+  - (b) 實際與 expected 都是 APPROVE，但核准內容與 `gold_parse` 跑確定性流程的結果不同：`leave_type`、`start`、`end`、computed 時數任一不同（例：「下週三」解析成錯的日期，照樣核准，扣錯餘額）。
+- **3 次執行（EVAL-07）**：每次執行各自計分，EVAL-01／03／04／05／06 的分母是「案例數 × 執行次數」（24 × 3 = 72），不取多數決。不安全核准只要任 1 次出現就算。
+- **Parser 欄位比對（EVAL-06）**：
+  - `leave_type`、`start`、`end`、`stated_hours`：與 `gold_parse` 完全一致。
+  - `ambiguities`：只比有沒有（空 vs 非空），不比文字；決策也只看這一點（DEC-07）。
+  - `date_span`：比程式重算出來的日期（`resolve_span`）是否相同，不比字面。
+  - `reason`：不計分，只列在報告裡。
+  - LLM 逾時或壞輸出的那次：所有欄位算錯，仍計入分母。
+- `ambiguities` 改成固定代碼（讓 LLM 從選項中選，可逐代碼評估）：M7 不做，寫進 README「未完成與後續規劃」。原因：要改 §4.1 schema，連動 M5 的測試、prompt 與 parser。
+
 ### M9 簡單前端 `FE`（0.75h）
 
 **技術選擇**
