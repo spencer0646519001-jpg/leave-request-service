@@ -78,6 +78,7 @@ def test_db_01_connection_pragmas(db: Path, opener):
         assert c.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert c.execute("PRAGMA busy_timeout").fetchone()[0] >= 5000
+        assert c.execute("PRAGMA synchronous").fetchone()[0] == 1  # 1 = NORMAL
 
 
 def test_db_02_reserved_over_balance_rejected(conn: sqlite3.Connection):
@@ -113,7 +114,9 @@ def test_db_05_duplicate_idempotency_key_rejected(conn: sqlite3.Connection):
     [
         ("APPROVED", "PENDING_REVIEW", False),
         ("REJECTED", "APPROVED", False),
+        ("APPROVED", "REJECTED", False),
         ("PENDING_REVIEW", "APPROVED", True),
+        ("PENDING_REVIEW", "REJECTED", True),
     ],
 )
 def test_db_06_status_transition_guard(conn: sqlite3.Connection, old, new, allowed):
@@ -157,6 +160,11 @@ def test_db_08_sql_injection_text_stored_verbatim(db: Path, conn: sqlite3.Connec
 def test_db_11_readonly_connection_cannot_write(db: Path):
     with closing(connect_readonly(db)) as ro, pytest.raises(sqlite3.OperationalError):
         ro.execute("UPDATE balances SET reserved_minutes = 0")
+
+
+def test_db_12_fresh_db_matches_expected_schema_version(db: Path):
+    with closing(open_db(db)) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_db_12_schema_version_mismatch_refuses_start(db: Path, conn: sqlite3.Connection):
