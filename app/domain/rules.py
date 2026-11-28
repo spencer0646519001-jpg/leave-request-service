@@ -30,11 +30,11 @@ def check_rules(
 
     if employee is None:
         findings.append(Finding(ReasonCode.UNKNOWN_EMPLOYEE))
-    elif parsed.leave_type is not None and computed_minutes is not None:
+    elif parsed.leave_type is not None:
         if balance is None:
             raise MissingBalanceError(employee.id, parsed.leave_type)
-        shortfall = computed_minutes - balance.available_minutes
-        if shortfall > 0:
+        if computed_minutes is not None and computed_minutes > balance.available_minutes:
+            shortfall = computed_minutes - balance.available_minutes
             findings.append(
                 Finding(
                     ReasonCode.INSUFFICIENT_BALANCE,
