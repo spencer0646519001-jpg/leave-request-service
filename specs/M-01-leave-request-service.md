@@ -529,7 +529,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | IDEM-05 | 同使用者同 key **同時**送兩次 | 都回同一筆，DB 只有一筆，沒有 500 |
 | CONC-02 | M001 與 H001 同時審核同一筆 | 1 個 200，1 個 409 |
 | CONC-03 | 帶舊 `version` 審核 | 409 |
-| CONC-05 | 人工核准時可用餘額已不足 | 409，body 帶 `INSUFFICIENT_BALANCE`；申請維持 PENDING_REVIEW，預留不變 |
+| CONC-06 | 人工核准時可用餘額已不足 | 409，body 帶 `INSUFFICIENT_BALANCE`；申請維持 PENDING_REVIEW，預留不變 |
 | REV-01 | 核准沒有可預留資料的申請（`parsed` 或 `computed_minutes` 為空，例 `LLM_TIMEOUT`） | 422，維持 PENDING_REVIEW；只能駁回 |
 | REV-02 | 駁回 PENDING_REVIEW 申請，再用新 `version` 審一次 | 第一次 200、REJECTED、`decided_by` = 審核者、不預留；第二次 409 |
 | SCALE-03 | fake parser，50 個並發 `POST`（隨機員工） | 無 500；每位員工 `reserved` ≤ 餘額；申請筆數 = 請求數 |

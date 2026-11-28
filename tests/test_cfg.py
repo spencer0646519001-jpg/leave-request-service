@@ -24,6 +24,12 @@ def test_cfg_03_non_positive_unit_rejected():
         load_config({**BASE_ENV, "LEAVE_UNIT_MINUTES": "0"})
 
 
+def test_cfg_04_recommend_mode_rejected():
+    # 設定接受 recommend、程式卻照 auto 自動核准 = fail-open
+    with pytest.raises(ConfigError, match="recommend.*尚未實作"):
+        load_config({**BASE_ENV, "DECISION_MODE": "recommend"})
+
+
 # LLM-10：openai_compat 時其餘 5 個設定全部必填，無預設金鑰
 OPENAI_COMPAT_ENV = {
     "LLM_PROVIDER": "openai_compat",
