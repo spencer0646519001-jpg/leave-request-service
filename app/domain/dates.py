@@ -72,6 +72,16 @@ def validate_dates(parsed: ParsedRequest, submitted_at: datetime) -> tuple[Reaso
     return tuple(reasons)
 
 
+def text_date_reasons(
+    text: str, parsed: ParsedRequest, submitted_at: datetime
+) -> tuple[ReasonCode, ...]:
+    """§5「原文的日期都要涵蓋到」：掃描原文（不靠 date_span）。
+
+    原文中的日期不在 start～end 的日期範圍內 → DATE_CONFLICT（M7 評估 H03）。
+    """
+    raise NotImplementedError
+
+
 def _in_working_hours(at: datetime) -> bool:
     """台北時間落在任一上班時段內（含端點）。例：00:00 起訖會讓當天工時為 0（M7 評估 H06）。"""
     clock = at.astimezone(TAIPEI).time()

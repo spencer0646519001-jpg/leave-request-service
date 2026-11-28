@@ -585,6 +585,18 @@ def test_eval_15_deleting_committed_final_result_counts_as_dirty():
     assert dirty_paths(deleted) == ["eval/results/final/20261128T230000-llm-test.json"]
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "R  eval/results/final/a.json -> eval/results/a.json",  # 搬出 final：只看新路徑會漏掉
+        "R  eval/results/a.json -> eval/results/final/a.json",
+    ],
+    ids=["moved_out_of_final", "moved_into_final"],
+)
+def test_eval_15_rename_touching_final_counts_as_dirty(line):
+    assert dirty_paths(line + "\n") == ["eval/results/final/a.json"]
+
+
 def test_eval_16_test_split_requires_final(tmp_path, capsys):
     code = main(
         ["--split", "test", "--layer", "llm", "--out-dir", str(tmp_path / "r")],
