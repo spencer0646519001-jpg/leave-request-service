@@ -138,8 +138,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 |---|---|---|
 | `LeaveParser` | 文字 → ParsedRequest | `OpenAICompatParser`、`FakeParser` |
 | `HolidayCalendar` | 某日是否上班日 | `GovCsvHolidayCalendar`、`FakeHolidayCalendar` |
-| `BalanceRepository` | 讀餘額、原子性預留 | `SqliteBalanceRepo`、`InMemoryBalanceRepo` |
-| `LeaveRequestRepository` | 存取申請、樂觀鎖、冪等查詢 | `SqliteRequestRepo`、`InMemoryRequestRepo` |
+| `BalanceRepository` | 讀餘額 | `SqliteBalanceRepo`、`InMemoryBalanceRepo` |
+| `LeaveRequestRepository` | 存取申請、樂觀鎖、冪等查詢、核准並預留（同一交易，§6.4） | `SqliteRequestRepo`、`InMemoryRequestRepo` |
 | `Directory` | 員工、角色、主管關係 | `FakeDirectory` |
 | `IdentityProvider` | 請求 → Principal | `HeaderIdentity`（mock）、`FakeIdentity` |
 | `Clock` | 現在時間 | `SystemClock`、`FixedClock` |
@@ -218,9 +218,9 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
   - 單日：`start`、`end` 的日期都要等於重算結果。
   - 同一段有兩個日期說法、沒有用「到／至」連接：結果不同 → `DATE_CONFLICT`；結果相同（例「下週三 12/2」）→ 接受。
   - `start`／`end` 為 null → `PARSE_NO_DATE`，仍要檢查 `date_span` 能否重算、有無矛盾（需要 `start`／`end` 的比對、過去日期、區間檢查則跳過）。`DATE_IN_PAST` 以 LLM 的 `start` 日期判斷，早於申請當天才算。`INVALID_RANGE`：`end <= start`。
-  - 日期驗證回傳所有符合的 reason，優先順序由決策層（M4）決定。
+  - 日期驗證回傳所有符合的 reason；決策層（M4）把各階段的 reason 合併後，**依 §4.4 表格順序排列並去重**（與哪個階段先產生無關）。
 - **待出題主管確認的設定值**（改 `.env` 即可，程式不寫死）：
-  - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M4、M6 讀取。
+  - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M6 讀取；M4 只實作 `auto`。`recommend` 的「建議」存放位置與預留時機，到 M6 再補 spec 與 AC。
   - `LEAVE_UNIT_MINUTES`：最小請假單位，正整數，預設 `1`。內部一律以分鐘儲存。目前不進位、不轉人工，照實際分鐘數扣（例：請 1.5h 扣 90 分鐘），效果等同 `LEAVE_UNIT_MINUTES=1`；若出題主管回覆單位大於 1，再決定非整數倍的處理。M3 讀取。
 - **工作時間**：08:30–17:30，午休 12:00–13:00，每日 8h；上午半天 08:30–12:00（3.5h）、下午半天 13:00–17:30（4.5h）。上班時段以外（含午休）的時間不計入，例：12/2 11:00 → 14:00 = 2h。
 - **上班日**：以行政院人事行政總處「政府行政機關辦公日曆表」為準（含補班日），不以星期幾判斷。
@@ -263,7 +263,18 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 - INFO 等級 log 不記錄請假原文。
 
 ### 6.4 並發與冪等
-- **預留餘額（樂觀鎖）**：讀取餘額與 `version` → 計算可用 → `UPDATE ... SET reserved = reserved + h, version = version + 1 WHERE employee_id = ? AND leave_type = ? AND version = ?`。影響 0 列 → 重試 1 次 → 仍失敗 → `CONCURRENT_UPDATE`。申請狀態更新與預留在**同一交易**：由 repository 的**單一方法**一次完成（「預留 + 寫入申請」），不拆成 `BalanceRepository.reserve` 與 `LeaveRequestRepository.update` 兩次呼叫；送出時的自動核准與人工核准（§6.4 審核）都走這個方法。方法名稱與簽名在 M4 計畫中與 Spencer 定案。
+- **預留餘額（樂觀鎖）**：讀取餘額與 `version` → 計算可用 → `UPDATE ... SET reserved = reserved + h, version = version + 1 WHERE employee_id = ? AND leave_type = ? AND version = ?`。影響 0 列 → 重試 1 次 → 仍失敗 → `CONCURRENT_UPDATE`。申請狀態更新與預留在**同一交易**：由 repository 的**單一方法**一次完成（「預留 + 寫入申請」），不拆成 `BalanceRepository.reserve` 與 `LeaveRequestRepository.update` 兩次呼叫；送出時的自動核准與人工核准（§6.4 審核）都走這個方法。M4 定案的簽名：
+  ```python
+  LeaveRequestRepository.approve_and_reserve(
+      request: LeaveRequest,                  # status = APPROVED
+      *, balance_version: int,
+      expected_request_version: int | None,   # None = 送出時 INSERT；int = 審核時 UPDATE（限 PENDING_REVIEW）
+  ) -> bool
+  ```
+  - 預留的假別與分鐘數取自 `request.parsed.leave_type`、`request.computed_minutes`，記錄的時數與預留的時數不可能不一致。
+  - 同一交易內先 `UPDATE balances … WHERE version = ?`，再寫入申請；任一步影響 0 列 → ROLLBACK、回傳 `False`；中途拋例外 → ROLLBACK 後例外往外拋。
+  - `BalanceRepository.reserve` 刪除。
+  - 重試時重讀餘額並**重跑規則**（不重新呼叫 LLM）；重跑後不再是 APPROVE（例如餘額已不足）→ 照新結果寫入。
 - **審核**：`POST /leave-requests/{id}/review` 必須帶 `version`；`UPDATE ... WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'`；影響 0 列 → 409。人工核准同樣走預留流程。
 - **冪等**：`POST /leave-requests` 必須帶 `Idempotency-Key` header。同一使用者、同一 key 重送 → 回傳第一次的結果，不重新呼叫 LLM、不重複預留。同 key 但內容不同 → 422。
 
@@ -434,7 +445,10 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DEC-08 | 任一階段拋例外（逐階段注入） | `INTERNAL_ERROR`，**絕不 APPROVE、不預留** |
 | CONC-01 | E003 特休 8h；兩個執行緒同時各申請不同日 8h（SQLite 檔案 DB、各自連線） | 恰好 1 筆 APPROVED、1 筆 ESCALATE；`reserved` = 8 |
 | CONC-04 | 預留交易中途拋錯 | 回滾，`reserved` 不變，申請不為 APPROVED |
+| CONC-05 | 預留時版本衝突（確定性注入，不靠執行緒賽跑） | 衝突 1 次 → 重試後 APPROVED；連續衝突 2 次 → `CONCURRENT_UPDATE`、`PENDING_REVIEW`、本筆不預留 |
 | DEC-09 `[B]` | 每次決策 | 寫入 AuditLog |
+
+> DEC-08 的例外：寫入 REJECTED／PENDING_REVIEW 紀錄本身失敗（例如 DB 無法寫入）時，無法再記下 `INTERNAL_ERROR`，例外直接往外拋（M6 回 500）；此時不預留、也不會留下 APPROVED 紀錄。Clock 拋例外同理。
 
 ### M4b 資料庫層防護 `DB`（0.5h，**在 M4 之前做**）
 
