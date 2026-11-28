@@ -4,6 +4,7 @@
 *.db-shm
 __pycache__/
 .pytest_cache/
+.pytest_tmp/
 .venv/
 eval/results/*.json
 .claude/codex-review/

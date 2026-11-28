@@ -15,6 +15,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# 暫存檔的位置設定在 tests/conftest.py（專案內的 .pytest_tmp/）
 
 [tool.ruff]
 target-version = "py312"
