@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from app.application.errors import IdempotencyMismatch
 from app.domain.dates import validate_dates
 from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
@@ -19,7 +20,11 @@ from app.ports.clock import Clock
 from app.ports.directory import Directory
 from app.ports.holidays import HolidayCalendar
 from app.ports.parser import LeaveParser, ParserBadOutput, ParserTimeout
-from app.ports.repositories import BalanceRepository, LeaveRequestRepository
+from app.ports.repositories import (
+    BalanceRepository,
+    DuplicateRequestError,
+    LeaveRequestRepository,
+)
 
 _STATUS = {
     Outcome.APPROVE: Status.APPROVED,
@@ -58,6 +63,23 @@ class SubmitLeaveRequest:
         self._clock = clock
 
     def execute(self, employee_id: str, text: str, idempotency_key: str | None) -> LeaveRequest:
+        """同員工同 key 重送 → 回傳第一次的結果，不再呼叫 LLM、不重複預留（§6.4 冪等）。"""
+        if idempotency_key is not None:
+            existing = self._requests.find_by_idempotency_key(employee_id, idempotency_key)
+            if existing is not None:
+                return _replay(existing, text)
+        try:
+            return self._submit(employee_id, text, idempotency_key)
+        except DuplicateRequestError:
+            # IDEM-05：另一個同 key 的請求搶先寫入；本筆的寫入（含預留）已整筆回滾
+            if idempotency_key is None:
+                raise
+            existing = self._requests.find_by_idempotency_key(employee_id, idempotency_key)
+            if existing is None:
+                raise
+            return _replay(existing, text)
+
+    def _submit(self, employee_id: str, text: str, idempotency_key: str | None) -> LeaveRequest:
         submitted_at = self._clock.now()
         draft = LeaveRequest(
             id=str(uuid.uuid4()),
@@ -99,6 +121,8 @@ class SubmitLeaveRequest:
                     balance_version=evaluation.balance_version,
                     expected_request_version=None,
                 )
+            except DuplicateRequestError:
+                raise
             except Exception:
                 return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
             if reserved:
@@ -132,3 +156,9 @@ class SubmitLeaveRequest:
         request = replace(draft, status=_STATUS[decision.outcome], reasons=decision.reasons)
         self._requests.add(request)
         return request
+
+
+def _replay(existing: LeaveRequest, text: str) -> LeaveRequest:
+    if existing.text != text:
+        raise IdempotencyMismatch("同一個 Idempotency-Key 已用於內容不同的申請")
+    return existing

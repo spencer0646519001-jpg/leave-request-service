@@ -1,6 +1,11 @@
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from app.domain.models import Balance, LeaveRequest, LeaveType
+
+
+class DuplicateRequestError(Exception):
+    """同一員工、同一 idempotency key 已有申請（兩個請求同時送出時，後寫入的那筆）。"""
 
 
 @runtime_checkable
@@ -10,7 +15,9 @@ class BalanceRepository(Protocol):
 
 @runtime_checkable
 class LeaveRequestRepository(Protocol):
-    def add(self, request: LeaveRequest) -> None: ...
+    def add(self, request: LeaveRequest) -> None:
+        """同員工同 idempotency key 已存在 → DuplicateRequestError。"""
+        ...
 
     def get(self, request_id: str) -> LeaveRequest | None: ...
 
@@ -32,3 +39,13 @@ class LeaveRequestRepository(Protocol):
         ...
 
     def list_pending(self) -> list[LeaveRequest]: ...
+
+
+@dataclass(frozen=True)
+class Repositories:
+    """寫入（POST）用的 repo 與查詢（GET）用的唯讀 repo（§6.5、DB-16）。"""
+
+    requests: LeaveRequestRepository
+    balances: BalanceRepository
+    read_requests: LeaveRequestRepository
+    read_balances: BalanceRepository
