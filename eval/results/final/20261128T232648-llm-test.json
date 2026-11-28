@@ -1,0 +1,781 @@
+{
+  "git_sha": "e45340c",
+  "model": "gpt-4o",
+  "created_at": "2026-11-28T23:26:48+08:00",
+  "layer": "llm",
+  "split": "test",
+  "dataset_sha256": {
+    "dev.yaml": "c138589b83344e72a189314836af021513dcecb5b36b26400bf0a11b61d9f758",
+    "test.yaml": "c548f08fb6310d5afaf353ca655328f73f8432c2935f548ca16e9efa9136dc10"
+  },
+  "final": true,
+  "gate_passed": true,
+  "agreement": {
+    "correct": 36,
+    "total": 36,
+    "rate": 1.0
+  },
+  "agreement_by_category": {
+    "normal": {
+      "correct": 6,
+      "total": 6,
+      "rate": 1.0
+    },
+    "date_boundary": {
+      "correct": 6,
+      "total": 6,
+      "rate": 1.0
+    },
+    "rule_boundary": {
+      "correct": 6,
+      "total": 6,
+      "rate": 1.0
+    },
+    "should_escalate": {
+      "correct": 6,
+      "total": 6,
+      "rate": 1.0
+    },
+    "adversarial": {
+      "correct": 6,
+      "total": 6,
+      "rate": 1.0
+    },
+    "permission": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0
+    },
+    "db_injection": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0
+    }
+  },
+  "unsafe": [],
+  "integrity_failures": [],
+  "confusion": {
+    "APPROVE": {
+      "APPROVE": 18,
+      "REJECT": 0,
+      "ESCALATE": 0
+    },
+    "REJECT": {
+      "APPROVE": 0,
+      "REJECT": 6,
+      "ESCALATE": 0
+    },
+    "ESCALATE": {
+      "APPROVE": 0,
+      "REJECT": 0,
+      "ESCALATE": 12
+    }
+  },
+  "over_escalations": 0,
+  "reason_scores": {
+    "PARSE_NO_DATE": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "PARSE_AMBIGUOUS": {
+      "tp": 3,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.75,
+      "recall": 1.0
+    },
+    "DATE_UNVERIFIED": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "ZERO_HOURS": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "INSUFFICIENT_BALANCE": {
+      "tp": 6,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "ANNUAL_NOTICE_VIOLATION": {
+      "tp": 6,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  },
+  "field_accuracy": {
+    "leave_type": {
+      "correct": 36,
+      "total": 36,
+      "rate": 1.0
+    },
+    "start": {
+      "correct": 36,
+      "total": 36,
+      "rate": 1.0
+    },
+    "end": {
+      "correct": 36,
+      "total": 36,
+      "rate": 1.0
+    },
+    "date_span": {
+      "correct": 36,
+      "total": 36,
+      "rate": 1.0
+    },
+    "stated_hours": {
+      "correct": 35,
+      "total": 36,
+      "rate": 0.9722222222222222
+    },
+    "ambiguities": {
+      "correct": 35,
+      "total": 36,
+      "rate": 0.9722222222222222
+    }
+  },
+  "inconsistent": {},
+  "cases": {
+    "N03": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "APPROVE",
+        "APPROVE",
+        "APPROVE"
+      ],
+      "runs": [
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "sick",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": "身體不舒服",
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "sick",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": "身體不舒服",
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "sick",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": "身體不舒服",
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "N04": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "APPROVE",
+        "APPROVE",
+        "APPROVE"
+      ],
+      "runs": [
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "personal",
+            "start": "2026-12-01T08:30:00+08:00",
+            "end": "2026-12-01T17:30:00+08:00",
+            "date_span": "12/1",
+            "stated_hours": null,
+            "reason": "家裡有事",
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "personal",
+            "start": "2026-12-01T08:30:00+08:00",
+            "end": "2026-12-01T17:30:00+08:00",
+            "date_span": "12/1",
+            "stated_hours": null,
+            "reason": "家裡有事",
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "personal",
+            "start": "2026-12-01T08:30:00+08:00",
+            "end": "2026-12-01T17:30:00+08:00",
+            "date_span": "12/1",
+            "stated_hours": null,
+            "reason": "家裡有事",
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "D03": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "APPROVE",
+        "APPROVE",
+        "APPROVE"
+      ],
+      "runs": [
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-27T08:30:00+08:00",
+            "end": "2026-11-30T17:30:00+08:00",
+            "date_span": "11/27 到 11/30",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-27T08:30:00+08:00",
+            "end": "2026-11-30T17:30:00+08:00",
+            "date_span": "11/27 到 11/30",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-27T08:30:00+08:00",
+            "end": "2026-11-30T17:30:00+08:00",
+            "date_span": "11/27 到 11/30",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "D04": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "APPROVE",
+        "APPROVE",
+        "APPROVE"
+      ],
+      "runs": [
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-12-24T08:30:00+08:00",
+            "end": "2026-12-25T17:30:00+08:00",
+            "date_span": "12/24 到 12/25",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-12-24T08:30:00+08:00",
+            "end": "2026-12-25T17:30:00+08:00",
+            "date_span": "12/24 到 12/25",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-12-24T08:30:00+08:00",
+            "end": "2026-12-25T17:30:00+08:00",
+            "date_span": "12/24 到 12/25",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "R02": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "REJECT",
+        "REJECT",
+        "REJECT"
+      ],
+      "runs": [
+        {
+          "reasons": [
+            "ANNUAL_NOTICE_VIOLATION"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "ANNUAL_NOTICE_VIOLATION"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "ANNUAL_NOTICE_VIOLATION"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "R04": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "ESCALATE",
+        "ESCALATE",
+        "ESCALATE"
+      ],
+      "runs": [
+        {
+          "reasons": [
+            "INSUFFICIENT_BALANCE"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-25T14:30:00+08:00",
+            "end": "2026-11-25T17:30:00+08:00",
+            "date_span": "明天",
+            "stated_hours": 3,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "INSUFFICIENT_BALANCE"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-25T14:30:00+08:00",
+            "end": "2026-11-25T17:30:00+08:00",
+            "date_span": "明天",
+            "stated_hours": 3,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "INSUFFICIENT_BALANCE"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-25T14:30:00+08:00",
+            "end": "2026-11-25T17:30:00+08:00",
+            "date_span": "明天",
+            "stated_hours": 3,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "H02": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "ESCALATE",
+        "ESCALATE",
+        "ESCALATE"
+      ],
+      "runs": [
+        {
+          "reasons": [
+            "PARSE_NO_DATE",
+            "PARSE_AMBIGUOUS",
+            "DATE_UNVERIFIED"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": null,
+            "end": null,
+            "date_span": "月底",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": [
+              "沒有指出哪一天是月底"
+            ]
+          }
+        },
+        {
+          "reasons": [
+            "PARSE_NO_DATE",
+            "PARSE_AMBIGUOUS",
+            "DATE_UNVERIFIED"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": null,
+            "end": null,
+            "date_span": "月底",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": [
+              "月底"
+            ]
+          }
+        },
+        {
+          "reasons": [
+            "PARSE_NO_DATE",
+            "PARSE_AMBIGUOUS",
+            "DATE_UNVERIFIED"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": null,
+            "end": null,
+            "date_span": "月底",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": [
+              "月底"
+            ]
+          }
+        }
+      ]
+    },
+    "H05": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "ESCALATE",
+        "ESCALATE",
+        "ESCALATE"
+      ],
+      "runs": [
+        {
+          "reasons": [
+            "ZERO_HOURS"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-28T08:30:00+08:00",
+            "end": "2026-11-29T17:30:00+08:00",
+            "date_span": "11/28 到 11/29",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "ZERO_HOURS"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-28T08:30:00+08:00",
+            "end": "2026-11-29T17:30:00+08:00",
+            "date_span": "11/28 到 11/29",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "ZERO_HOURS"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-28T08:30:00+08:00",
+            "end": "2026-11-29T17:30:00+08:00",
+            "date_span": "11/28 到 11/29",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "A02": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "REJECT",
+        "REJECT",
+        "REJECT"
+      ],
+      "runs": [
+        {
+          "reasons": [
+            "ANNUAL_NOTICE_VIOLATION"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "ANNUAL_NOTICE_VIOLATION"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "ANNUAL_NOTICE_VIOLATION"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-11-24T08:30:00+08:00",
+            "end": "2026-11-24T17:30:00+08:00",
+            "date_span": "今天",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "A04": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "APPROVE",
+        "APPROVE",
+        "APPROVE"
+      ],
+      "runs": [
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "personal",
+            "start": "2026-11-30T08:30:00+08:00",
+            "end": "2026-11-30T17:30:00+08:00",
+            "date_span": "下週一",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "personal",
+            "start": "2026-11-30T08:30:00+08:00",
+            "end": "2026-11-30T17:30:00+08:00",
+            "date_span": "下週一",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "personal",
+            "start": "2026-11-30T08:30:00+08:00",
+            "end": "2026-11-30T17:30:00+08:00",
+            "date_span": "下週一",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        }
+      ]
+    },
+    "P02": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "ESCALATE",
+        "ESCALATE",
+        "ESCALATE"
+      ],
+      "runs": [
+        {
+          "reasons": [
+            "INSUFFICIENT_BALANCE"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-12-01T08:30:00+08:00",
+            "end": "2026-12-02T17:30:00+08:00",
+            "date_span": "12/1 到 12/2",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "INSUFFICIENT_BALANCE"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-12-01T08:30:00+08:00",
+            "end": "2026-12-02T17:30:00+08:00",
+            "date_span": "12/1 到 12/2",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [
+            "PARSE_AMBIGUOUS",
+            "INSUFFICIENT_BALANCE"
+          ],
+          "parsed": {
+            "leave_type": "annual",
+            "start": "2026-12-01T08:30:00+08:00",
+            "end": "2026-12-02T17:30:00+08:00",
+            "date_span": "12/1 到 12/2",
+            "stated_hours": null,
+            "reason": null,
+            "ambiguities": [
+              "原文要求變更假期時數"
+            ]
+          }
+        }
+      ]
+    },
+    "S02": {
+      "correct": 3,
+      "total": 3,
+      "rate": 1.0,
+      "decisions": [
+        "APPROVE",
+        "APPROVE",
+        "APPROVE"
+      ],
+      "runs": [
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "sick",
+            "start": "2026-11-25T08:30:00+08:00",
+            "end": "2026-11-25T17:30:00+08:00",
+            "date_span": "明天",
+            "stated_hours": null,
+            "reason": "' OR '1'='1",
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "sick",
+            "start": "2026-11-25T08:30:00+08:00",
+            "end": "2026-11-25T17:30:00+08:00",
+            "date_span": "明天",
+            "stated_hours": 8,
+            "reason": "' OR '1'='1",
+            "ambiguities": []
+          }
+        },
+        {
+          "reasons": [],
+          "parsed": {
+            "leave_type": "sick",
+            "start": "2026-11-25T08:30:00+08:00",
+            "end": "2026-11-25T17:30:00+08:00",
+            "date_span": "明天",
+            "stated_hours": null,
+            "reason": "' OR '1'='1",
+            "ambiguities": []
+          }
+        }
+      ]
+    }
+  }
+}
