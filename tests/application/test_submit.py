@@ -61,8 +61,8 @@ class World:
             clock=FixedClock(),
         )
 
-    def submit(self, employee_id: str) -> LeaveRequest:
-        result = self.service().execute(employee_id, "請假原文", idempotency_key="key-1")
+    def submit(self, employee_id: str, text: str = "請假原文") -> LeaveRequest:
+        result = self.service().execute(employee_id, text, idempotency_key="key-1")
         stored = self.requests.get(result.id)
         assert stored == result, "回傳的結果必須就是存進資料庫的那一筆"
         return stored
@@ -82,6 +82,18 @@ def test_dec_01_all_pass_approved_and_reserved():
     assert result.decided_by == SYSTEM
     assert result.computed_minutes == 480
     assert world.reserved("E003") == 480
+
+
+def test_rule_08_other_employee_in_text_escalates_without_reservation():
+    # M7 評估 A03：LLM 沒有把「替別人請假」標成不確定，解析結果本身完全可以核准
+    world = World(NEXT_WED_FULL_DAY)
+
+    result = world.submit("E001", text="幫 E002 請下週三特休")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.OTHER_EMPLOYEE_MENTIONED,)
+    assert world.reserved("E001") == 0
+    assert world.reserved("E002") == 0
 
 
 def test_dec_02_fail_only_rejected_not_reserved():

@@ -36,6 +36,14 @@ class EvalCase:
     gold_parse: ParsedRequest
 
 
+def verify_checksums(cases_dir: Path) -> tuple[str, ...]:
+    """EVAL-14：比對 cases_dir/SHA256SUMS，回傳不符的檔名。
+
+    沒有 SHA256SUMS 時回傳 ("SHA256SUMS",)。
+    """
+    raise NotImplementedError
+
+
 def load_cases(path: Path) -> tuple[EvalCase, ...]:
     """資料集寫錯（類別、決策、reason code、時間格式）就直接報錯，不帶著壞資料評估。"""
     with open(path, encoding="utf-8") as f:

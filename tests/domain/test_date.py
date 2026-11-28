@@ -1,6 +1,8 @@
-"""DATE-01～17：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
+"""DATE-01～20：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+
+import pytest
 
 from app.adapters.fakes.clock import TAIPEI
 from app.domain.dates import DateRange, resolve_span, validate_dates
@@ -114,3 +116,42 @@ def test_date_18_missing_dates_still_checks_span():
 
     assert ReasonCode.PARSE_NO_DATE in reasons
     assert ReasonCode.DATE_UNVERIFIED in reasons
+
+
+def test_date_19_midnight_range_outside_working_hours():
+    # M7 評估 H06：日期比對通過，但 12/8 00:00 讓 12/8 當天工時為 0（少算一天）
+    parsed = ParsedRequest(date_span="12/1 到 12/8", start=at(12, 1, 0), end=at(12, 8, 0))
+
+    assert validate_dates(parsed, SUBMITTED_1124) == (ReasonCode.OUTSIDE_WORKING_HOURS,)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (at(12, 2, 8, 30), at(12, 2, 12)),  # 上午半天，兩端都在邊界上
+        (at(12, 2, 13), at(12, 2, 17, 30)),  # 下午半天
+        (at(12, 2, 11), at(12, 2, 14)),  # 以小時請假、跨午休
+        # 08:30 台北 = 00:30 UTC：要換成台北時間再判斷
+        (datetime(2026, 12, 2, 0, 30, tzinfo=UTC), datetime(2026, 12, 2, 9, 30, tzinfo=UTC)),
+    ],
+    ids=["morning_half", "afternoon_half", "hourly_across_lunch", "utc_offset"],
+)
+def test_date_20_times_within_working_hours_pass(start, end):
+    parsed = ParsedRequest(date_span="下週三", start=start, end=end)
+
+    assert validate_dates(parsed, SUBMITTED_1124) == ()
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (at(12, 2, 8, 29), at(12, 2, 12)),
+        (at(12, 2, 12, 30), at(12, 2, 17, 30)),  # 午休中開始
+        (at(12, 2, 13), at(12, 2, 17, 31)),
+    ],
+    ids=["start_0829", "start_in_lunch_1230", "end_1731"],
+)
+def test_date_20_times_outside_working_hours_escalate(start, end):
+    parsed = ParsedRequest(date_span="下週三", start=start, end=end)
+
+    assert validate_dates(parsed, SUBMITTED_1124) == (ReasonCode.OUTSIDE_WORKING_HOURS,)

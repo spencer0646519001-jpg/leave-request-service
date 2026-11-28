@@ -4,7 +4,9 @@
 不呼叫真實 LLM。基準時間 2026-11-24（二）09:00；「下週三」= 12/2。
 """
 
+import hashlib
 import json
+import shutil
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
@@ -25,11 +27,11 @@ from app.domain.decision import Outcome
 from app.domain.models import LeaveType, ParsedRequest
 from app.domain.reason_codes import ReasonCode
 from app.ports.parser import ParserTimeout
-from eval.dataset import CASES_DIR, CATEGORIES, EvalCase, load_cases
+from eval.dataset import CASES_DIR, CATEGORIES, EvalCase, load_cases, verify_checksums
 from eval.integrity import check_integrity
 from eval.metrics import Rate, evaluate
 from eval.report import regressions, to_json, to_markdown
-from eval.run_eval import main
+from eval.run_eval import dirty_paths, main
 
 BASE = datetime(2026, 11, 24, 9, 0, tzinfo=TAIPEI)
 
@@ -432,6 +434,142 @@ def test_eval_13_runs_on_real_sqlite_and_dataset_stays_intact(tmp_path):
         ]
         tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master")}
         assert {"employees", "balances", "leave_requests"} <= tables
+
+
+# ---------- EVAL-14～16 sha 保護 ----------
+
+OPENAI_ENV = {
+    "LLM_PROVIDER": "openai_compat",
+    "LLM_BASE_URL": "http://127.0.0.1:9/v1",  # 沒有服務；被拒絕的執行不會走到這裡
+    "LLM_MODEL": "dummy-model",
+    "LLM_API_KEY": "dummy-key",
+    "LLM_TIMEOUT_SECONDS": "1",
+    "LLM_MAX_CONCURRENCY": "1",
+}
+
+
+def clean_workspace() -> str:
+    return ""  # git status --porcelain 沒有輸出
+
+
+def sha256(path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _copy_cases(tmp_path):
+    target = tmp_path / "cases"
+    shutil.copytree(CASES_DIR, target)
+    return target
+
+
+def test_eval_14_committed_sha256sums_match_dataset():
+    # 改資料集卻沒有同一個 commit 更新 SHA256SUMS → 這條會紅
+    assert verify_checksums(CASES_DIR) == ()
+
+
+def test_eval_14_tampered_or_missing_checksum_detected(tmp_path):
+    cases = _copy_cases(tmp_path)
+    test_yaml = cases / "test.yaml"
+    test_yaml.write_bytes(test_yaml.read_bytes() + b"\n")  # 只多一個換行也算
+
+    assert verify_checksums(cases) == ("test.yaml",)
+
+    (cases / "SHA256SUMS").unlink()
+    assert verify_checksums(cases) == ("SHA256SUMS",)
+
+
+def test_eval_14_cli_refuses_tampered_dataset_without_running(tmp_path):
+    cases = _copy_cases(tmp_path)
+    dev = cases / "dev.yaml"
+    dev.write_bytes(dev.read_bytes().replace(b"[ZERO_HOURS]", b"[]", 1))  # 偷改 expected
+    out = tmp_path / "results"
+
+    code = main(
+        ["--split", "dev", "--layer", "attribution", "--runs", "1", "--out-dir", str(out)],
+        cases_dir=cases,
+    )
+
+    assert code == 2
+    assert not out.exists() or list(out.iterdir()) == [], "拒絕執行時不能產生結果"
+
+
+def test_eval_14_result_json_records_dataset_sha(tmp_path):
+    out = tmp_path / "results"
+
+    assert (
+        main(["--split", "dev", "--layer", "attribution", "--runs", "1", "--out-dir", str(out)])
+        == 0
+    )
+
+    [result] = [json.loads(p.read_text(encoding="utf-8")) for p in out.glob("*.json")]
+    assert result["dataset_sha256"] == {
+        name: sha256(CASES_DIR / name) for name in ("dev.yaml", "test.yaml")
+    }
+
+
+def test_eval_14_cases_file_only_for_attribution(tmp_path):
+    custom = tmp_path / "custom.yaml"
+    _write_cases(custom, "APPROVE", [])
+
+    code = main(
+        ["--cases-file", str(custom), "--layer", "llm", "--out-dir", str(tmp_path / "r")],
+        env=OPENAI_ENV,
+        workspace_status=clean_workspace,
+    )
+
+    assert code == 2
+
+
+def test_eval_15_llm_layer_refuses_dirty_workspace(tmp_path):
+    def dirty() -> str:
+        return " M app/domain/rules.py\n?? eval/results/old.json\n"
+
+    code = main(
+        ["--split", "dev", "--layer", "llm", "--out-dir", str(tmp_path / "r")],
+        env=OPENAI_ENV,
+        workspace_status=dirty,
+    )
+
+    assert code == 2
+
+
+def test_eval_15_results_dir_does_not_count_as_dirty():
+    assert dirty_paths("?? eval/results/a.json\n M eval/results/b.md\n") == []
+    assert dirty_paths(" M app/x.py\n?? eval/results/a.json\n") == ["app/x.py"]
+    assert dirty_paths("?? eval/resultsX.py\n") == ["eval/resultsX.py"]  # 只排除那個目錄
+
+
+def test_eval_16_test_split_requires_final(tmp_path, capsys):
+    code = main(
+        ["--split", "test", "--layer", "llm", "--out-dir", str(tmp_path / "r")],
+        env=OPENAI_ENV,
+        workspace_status=clean_workspace,
+    )
+
+    assert code == 2
+    assert "--final" in capsys.readouterr().err
+
+
+def test_eval_16_final_runs_only_once_per_dataset_sha(tmp_path, capsys):
+    out = tmp_path / "r"
+    out.mkdir()
+    test_sha = sha256(CASES_DIR / "test.yaml")
+    previous = {
+        "split": "test",
+        "layer": "llm",
+        "final": True,
+        "dataset_sha256": {"test.yaml": test_sha},
+    }
+    (out / "previous.json").write_text(json.dumps(previous), encoding="utf-8")
+
+    code = main(
+        ["--split", "test", "--layer", "llm", "--final", "--out-dir", str(out)],
+        env=OPENAI_ENV,
+        workspace_status=clean_workspace,
+    )
+
+    assert code == 2
+    assert test_sha[:12] in capsys.readouterr().err, "要指出是哪一份 hold-out 已經跑過"
 
 
 # ---------- EVAL-10 結果 JSON 與退步案例 ----------

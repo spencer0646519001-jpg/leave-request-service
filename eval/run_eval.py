@@ -15,7 +15,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -30,7 +30,19 @@ from eval.report import regressions, to_json, to_markdown
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 
-def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
+def dirty_paths(porcelain: str) -> list[str]:
+    """EVAL-15：`git status --porcelain` 的輸出中，eval/results/ 以外有改動的路徑。"""
+    raise NotImplementedError
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    *,
+    cases_dir: Path = CASES_DIR,
+    workspace_status: Callable[[], str] | None = None,
+) -> int:
+    """cases_dir、workspace_status（回傳 git status --porcelain）供測試注入。"""
     args = _parse_args(argv)
     env = os.environ if env is None else env
     cases_file = args.cases_file or CASES_DIR / f"{args.split}.yaml"
@@ -89,6 +101,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=3, help="每筆執行次數（EVAL-07）")
     parser.add_argument("--out-dir", type=Path, default=RESULTS_DIR)
     parser.add_argument("--baseline", type=Path, help="上次的結果 JSON，列出退步案例")
+    parser.add_argument(
+        "--final", action="store_true", help="跑 hold-out（test）；同一份只能跑一次"
+    )
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs 必須是正整數")

@@ -1,0 +1,2 @@
+# 評估資料集以 SHA-256 保護（spec EVAL-14）：不做換行轉換，每份 checkout 的位元組都一樣
+eval/cases/** -text

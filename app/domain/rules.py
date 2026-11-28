@@ -62,6 +62,11 @@ def check_rules(
     return tuple(findings)
 
 
+def mentions_other_employee(text: str, employee_id: str) -> bool:
+    """原文是否提到申請人以外的員工編號（§5「原文提到其他員工」）。"""
+    raise NotImplementedError
+
+
 def _format_hours(minutes: float) -> str:
     """分鐘 → 小時字串，去掉多餘的小數位：240 → "4"、90 → "1.5"。"""
     return f"{round(minutes / 60, 2):g}"

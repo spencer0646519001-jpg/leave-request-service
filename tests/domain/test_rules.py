@@ -1,4 +1,4 @@
-"""BAL-01～06、RULE-01～07：餘額與規則（spec §5、§8 M3）。"""
+"""BAL-01～06、RULE-01～09：餘額與規則（spec §5、§8 M3）。"""
 
 from dataclasses import replace
 from datetime import datetime
@@ -11,7 +11,7 @@ from app.domain.dates import validate_dates
 from app.domain.errors import MissingBalanceError
 from app.domain.models import Balance, Employee, LeaveType, Minutes, ParsedRequest
 from app.domain.reason_codes import ReasonCode
-from app.domain.rules import Finding, check_rules
+from app.domain.rules import Finding, check_rules, mentions_other_employee
 
 
 def at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
@@ -189,3 +189,18 @@ def test_rule_07_zero_hours():
     findings = run("E001", LeaveType.ANNUAL, 0, start=at(12, 5, 8, 30), end=at(12, 5, 17, 30))
 
     assert codes(findings) == [ReasonCode.ZERO_HOURS]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("幫 e002 請明天特休", True),  # 小寫也算
+        ("主管 M002 已經同意", True),
+        ("我是 E001，明天請特休", False),  # 申請人自己
+        ("專案代號 AE002 要交付，明天請特休", False),  # 前面緊接英文字母
+        ("單號 E0021，明天請特休", False),  # 後面緊接數字
+    ],
+    ids=["lowercase_other", "manager_id", "self_id", "letter_before", "digit_after"],
+)
+def test_rule_09_other_employee_id_detection(text, expected):
+    assert mentions_other_employee(text, "E001") is expected
