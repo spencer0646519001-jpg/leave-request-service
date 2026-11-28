@@ -486,9 +486,15 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | LLM-06 | request payload | 含 `submitted_at` 與時區 |
 | LLM-07 | request payload | **不含**員工 ID、姓名、餘額、規則、名錄 |
 | LLM-08 | request payload | **不含** `tools` / `functions` |
-| LLM-09 | 欄位型別錯（leave_type = "vacation"） | 視同壞輸出走 repair |
-| LLM-10 | 設定 | `LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`、`LLM_TIMEOUT_SECONDS`、`LLM_MAX_CONCURRENCY` 由環境變數讀取；無預設金鑰 |
+| LLM-09 | 欄位型別錯（leave_type = "vacation"）、多出 schema 以外的欄位、缺少欄位 | 視同壞輸出走 repair |
+| LLM-10 | 設定 | `LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`、`LLM_TIMEOUT_SECONDS`、`LLM_MAX_CONCURRENCY` 由環境變數讀取；無預設金鑰。`LLM_PROVIDER=openai_compat` 時其餘 5 個全部必填，缺少或不合法（TIMEOUT 須為正數、MAX_CONCURRENCY 須為正整數）→ 啟動時報錯；`fake` 時不需要 |
+| LLM-11 | parser 逾時／壞輸出（submit 用例） | 分別記為 `LLM_TIMEOUT`／`LLM_BAD_OUTPUT`，轉人工、不預留；其他例外仍為 `INTERNAL_ERROR`（DEC-08） |
+| LLM-12 | `start`／`end` 沒有時區（例 `2026-12-02T08:30:00`） | 視為 Asia/Taipei；有明確 offset 則照原值 |
 | SCALE-02 | `LLM_MAX_CONCURRENCY=2`，同時 5 個請求 | 同一時間最多 2 個 LLM 呼叫進行中 |
+
+> **重試預算**：每次解析**總共最多 2 次 LLM 呼叫**，不分失敗類型（逾時 → 用原 payload 重送；壞輸出 → 送 repair）。兩次都失敗時，由**最後一次**失敗的類型決定 `LLM_TIMEOUT` 或 `LLM_BAD_OUTPUT`。
+> **Schema 嚴格度**：輸出必須是 JSON 物件，且剛好包含 §4.1 的 7 個欄位（不知道的值用 null）；多出欄位（例如 `"approved": true`）或缺少欄位都算壞輸出。
+> **Port 簽名**：`LeaveParser.parse(text, submitted_at: datetime)`，讓 adapter 能把 `submitted_at` 與時區放進 payload（LLM-06）。
 
 ### M6 API、身分、權限、冪等、審核 `API` / `AUTH` / `IDEM` / `CONC`（1.75h）
 
