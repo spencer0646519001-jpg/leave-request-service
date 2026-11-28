@@ -3,6 +3,7 @@
 from typing import Any
 
 from app.domain.decision import Outcome
+from app.domain.models import ParsedRequest
 from eval.metrics import Rate, Summary
 
 
@@ -52,9 +53,32 @@ def to_json(
             case_id: {
                 **_rate(rate),
                 "decisions": [r.decision.value for r in summary.runs if r.case_id == case_id],
+                # 診斷用：每次執行的 reason code 與 LLM 解析結果（逾時或壞輸出時 parsed 為 null）
+                "runs": [
+                    {
+                        "reasons": [code.value for code in r.reasons],
+                        "parsed": _parsed(r.parsed),
+                    }
+                    for r in summary.runs
+                    if r.case_id == case_id
+                ],
             }
             for case_id, rate in summary.agreement_by_case.items()
         },
+    }
+
+
+def _parsed(parsed: ParsedRequest | None) -> dict[str, Any] | None:
+    if parsed is None:
+        return None
+    return {
+        "leave_type": None if parsed.leave_type is None else parsed.leave_type.value,
+        "start": None if parsed.start is None else parsed.start.isoformat(),
+        "end": None if parsed.end is None else parsed.end.isoformat(),
+        "date_span": parsed.date_span,
+        "stated_hours": parsed.stated_hours,
+        "reason": parsed.reason,
+        "ambiguities": list(parsed.ambiguities),
     }
 
 
