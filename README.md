@@ -13,7 +13,7 @@
 | M1 工作日曆與國定假日 | ✅ |
 | M2 日期解析與驗證 | ✅ |
 | M3 餘額與規則 | ✅ |
-| M4 決策、fail-closed、餘額預留 | ⏳ |
+| M4 決策、fail-closed、餘額預留 | ✅ |
 | M4b 資料庫層防護 | ✅ |
 | M5 LLM Parser | ⏳ |
 | M6 HTTP API、身分、權限、冪等、審核 | ⏳ |
@@ -55,8 +55,8 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
 |---|---|
 | `LeaveParser` | `FakeParser` |
 | `HolidayCalendar` | `FakeHolidayCalendar`（週六日放假，可設定額外假日與補班日） |
-| `BalanceRepository` | `InMemoryBalanceRepo`（樂觀鎖） |
-| `LeaveRequestRepository` | `InMemoryRequestRepo`（樂觀鎖） |
+| `BalanceRepository` | `InMemoryBalanceRepo`（只讀餘額） |
+| `LeaveRequestRepository` | `InMemoryRequestRepo`（樂觀鎖；核准並預留時和餘額共用同一份資料） |
 | `Directory` | `FakeDirectory`（§4.3 的 6 位員工） |
 | `IdentityProvider` | `FakeIdentity` |
 | `Clock` | `FixedClock`（預設 2026-11-24 09:00 Asia/Taipei） |
@@ -93,7 +93,7 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
   - 已知限制：沒寫年份的「2/29」只往後找今年和明年，找不到就回 `DATE_UNVERIFIED`（例 2026-03-01 說「2/29」不會推到 2028）。辦公日曆只載入到 2027，就算推到 2028 也會因 `CALENDAR_UNAVAILABLE` 轉人工，結果一樣。
 - **沒說上午或下午的「半天」**：不猜，轉人工（`PARSE_AMBIGUOUS`）。
 - **待出題主管確認的設定值**：收到回覆後只要改 `.env`，不用改程式。
-  - `DECISION_MODE`：`auto`（預設）由系統直接核准或駁回；`recommend` 時系統只給建議，每一筆都交給當班主管確認。
+  - `DECISION_MODE`：`auto`（預設）由系統直接核准或駁回；`recommend` 時系統只給建議，每一筆都交給當班主管確認。目前只實作 `auto`；`recommend` 的建議存在哪裡、何時預留，M6 再定。
   - `LEAVE_UNIT_MINUTES`：最小請假單位，單位是分鐘，預設 `1`。內部一律用分鐘儲存，改單位不用改資料。目前請假時數不進位，照實際分鐘數扣（請 1.5 小時就扣 90 分鐘）。
   - 值打錯時，程式啟動就會報錯，不會默默改用預設值。
 
@@ -105,7 +105,17 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
   - **特休提前 1 天**：以台北的日曆日計，開始日期必須晚於申請日期，不要求滿 24 小時（11/24 17:00 申請 11/25 08:30 可以）；同一天申請，即使時間在後面也不行 → `ANNUAL_NOTICE_VIOLATION`（駁回）。
   - **病假、事假**：當天可以申請；日期早於申請當天由日期驗證回報 `DATE_IN_PAST` 轉人工。
 
-（M4 的決策規則隨進度補上）
+- **決策**（`app/domain/decision.py`、`app/application/submit.py`）：把解析、日期驗證、規則三個階段的 reason 合起來決定。
+  - 沒有任何 reason → **核准**，同時預留時數。
+  - 只有駁回類的 reason（目前只有 `ANNUAL_NOTICE_VIOLATION`）→ **駁回**，不預留。
+  - 只要有一個轉人工的 reason → **送主管審核**（`PENDING_REVIEW`），不預留；就算同時有駁回類的 reason，也交給人判斷，不直接駁回。
+  - 所有 reason 都列出來，依 spec §4.4 表格的順序排列並去重，跟哪個階段先產生無關。
+  - 沒有假別 → `PARSE_NO_TYPE`；沒有起訖時間 → `PARSE_NO_DATE`；LLM 標出不確定點 → `PARSE_AMBIGUOUS`，一律轉人工。
+- **fail-closed**：任何階段（LLM 解析、名錄、餘額查詢、辦公日曆、預留）拋出例外，都轉成 `INTERNAL_ERROR` 送主管審核，絕不核准、不預留。辦公日曆查不到日期則是 `CALENDAR_UNAVAILABLE`。唯一的例外：連「送主管審核」的紀錄都寫不進資料庫時，已經沒有地方記錄，錯誤直接往外拋（M6 會回 500），此時同樣不預留、不會留下核准紀錄。
+- **餘額預留（樂觀鎖）**：核准時由 `approve_and_reserve` 在**同一個交易**裡先預留餘額、再寫入核准的申請，任一步失敗就整筆回滾，不會出現「已預留但沒有申請」或「已核准但沒有預留」。預留的假別與分鐘數直接取自申請本身，記錄的時數和實際預留的不會對不上。
+  - 預留時比對餘額的版本號；版本已被別人改過（同時有人送出申請）→ 重讀餘額、**重跑規則**後重試 1 次，不重新呼叫 LLM。重跑後餘額不足就照新結果轉人工。
+  - 重試後仍然衝突 → `CONCURRENT_UPDATE` 轉人工。
+  - 實測：E003 只有 8h 特休，兩個執行緒同時各請 8h，只會有 1 筆核准，另 1 筆因 `INSUFFICIENT_BALANCE` 轉人工，預留剛好 8h（CONC-01）。
 
 ## 安全設計
 
@@ -125,7 +135,9 @@ domain（純邏輯：不碰時間、網路、資料庫、LLM）
 - **檔案**：路徑由 `DATABASE_PATH` 設定；資料庫檔不進 git；POSIX 上建立時權限 `0600`。`PRAGMA user_version` 記錄 schema 版本，版本不符時拒絕啟動。
 - **儲存單位**：時數一律存整數分鐘（1.5h 存 90），API 與畫面才換成小時。
 
-（身分、權限、LLM 最小權限、並發、冪等隨 M4–M6 補上）
+並發預留見上方「餘額預留（樂觀鎖）」。
+
+（身分、權限、LLM 最小權限、冪等隨 M5–M6 補上）
 
 ## 規模考量：2,000 筆／天
 
