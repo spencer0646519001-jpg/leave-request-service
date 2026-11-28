@@ -29,6 +29,8 @@ class OpenAICompatConfig:
     api_key: str
     timeout_seconds: float
     max_concurrency: int
+    queue_timeout_seconds: float
+    """等並發空位的期限（LLM-14）；沒設定時等於 timeout_seconds。"""
 
 
 @dataclass(frozen=True)
@@ -70,13 +72,7 @@ def _openai_compat(env: Mapping[str, str]) -> OpenAICompatConfig:
             raise ConfigError(f"LLM_PROVIDER=openai_compat 時必須設定 {name}")
         return value
 
-    timeout_raw = required("LLM_TIMEOUT_SECONDS")
-    try:
-        timeout = float(timeout_raw)
-    except ValueError:
-        timeout = 0.0
-    if not timeout > 0:
-        raise ConfigError(f"LLM_TIMEOUT_SECONDS 必須是正數，目前是 {timeout_raw!r}")
+    timeout = _positive_seconds("LLM_TIMEOUT_SECONDS", required("LLM_TIMEOUT_SECONDS"))
 
     concurrency_raw = required("LLM_MAX_CONCURRENCY")
     try:
@@ -86,13 +82,30 @@ def _openai_compat(env: Mapping[str, str]) -> OpenAICompatConfig:
     if concurrency <= 0:
         raise ConfigError(f"LLM_MAX_CONCURRENCY 必須是正整數，目前是 {concurrency_raw!r}")
 
+    # LLM-14：選填，沒設定時等於單次呼叫逾時；設了就必須是正數
+    queue_raw = env.get("LLM_QUEUE_TIMEOUT_SECONDS")
+    queue_timeout = (
+        timeout if not queue_raw else _positive_seconds("LLM_QUEUE_TIMEOUT_SECONDS", queue_raw)
+    )
+
     return OpenAICompatConfig(
         base_url=required("LLM_BASE_URL"),
         model=required("LLM_MODEL"),
         api_key=required("LLM_API_KEY"),
         timeout_seconds=timeout,
         max_concurrency=concurrency,
+        queue_timeout_seconds=queue_timeout,
     )
+
+
+def _positive_seconds(name: str, raw: str) -> float:
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = 0.0
+    if not seconds > 0:
+        raise ConfigError(f"{name} 必須是正數，目前是 {raw!r}")
+    return seconds
 
 
 def _decision_mode(raw: str | None) -> DecisionMode:
