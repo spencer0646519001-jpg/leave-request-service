@@ -217,7 +217,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
   - 區間：`<單日> 到 <單日>`、`<單日> 至 <單日>`，兩端各自重算，前段比對 `start` 的日期、後段比對 `end` 的日期。
   - 單日：`start`、`end` 的日期都要等於重算結果。
   - 同一段有兩個日期說法、沒有用「到／至」連接：結果不同 → `DATE_CONFLICT`；結果相同（例「下週三 12/2」）→ 接受。
-  - `start`／`end` 為 null → `PARSE_NO_DATE`。`DATE_IN_PAST` 以 LLM 的 `start` 日期判斷，早於申請當天才算。`INVALID_RANGE`：`end <= start`。
+  - `start`／`end` 為 null → `PARSE_NO_DATE`，仍要檢查 `date_span` 能否重算、有無矛盾（需要 `start`／`end` 的比對、過去日期、區間檢查則跳過）。`DATE_IN_PAST` 以 LLM 的 `start` 日期判斷，早於申請當天才算。`INVALID_RANGE`：`end <= start`。
   - 日期驗證回傳所有符合的 reason，優先順序由決策層（M4）決定。
 - **待出題主管確認的設定值**（改 `.env` 即可，程式不寫死）：
   - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M4、M6 讀取。
@@ -392,6 +392,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DATE-15 | 11/24 | 「11/24」 | 2026-11-24 |
 | DATE-16 | 11/24 | span「12/4 到 12/7」、LLM 12/4→12/7 | 通過（無 reason） |
 | DATE-17 | 11/24 | span「12/4 到 12/7」、LLM end 12/8 | `DATE_MISMATCH` |
+| DATE-18 | 11/24 | span「月底」、start／end 為 null | `PARSE_NO_DATE` 與 `DATE_UNVERIFIED` 都要回傳 |
 
 設定值 `CFG`（§5「待出題主管確認的設定值」）：
 
