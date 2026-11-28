@@ -71,6 +71,18 @@ class LeaveRequest:
     idempotency_key: str | None
     version: int
 
+    def reservation(self) -> tuple[LeaveType, Minutes]:
+        """核准時要預留的假別與分鐘數，一律取自申請本身，記錄與預留不會不一致（§6.4）。"""
+        parsed = self.parsed
+        if (
+            self.status is not Status.APPROVED
+            or parsed is None
+            or parsed.leave_type is None
+            or self.computed_minutes is None
+        ):
+            raise ValueError(f"申請 {self.id} 不是可預留的 APPROVED 申請")
+        return parsed.leave_type, self.computed_minutes
+
 
 @dataclass(frozen=True)
 class Balance:

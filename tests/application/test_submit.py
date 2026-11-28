@@ -1,0 +1,304 @@
+"""DEC-01～08、CONC-01、CONC-05：送出申請的決策、fail-closed 與預留（spec §6.4、§8 M4）。"""
+
+import threading
+from contextlib import closing
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from app.adapters.fakes.clock import TAIPEI, FixedClock
+from app.adapters.fakes.directory import FakeDirectory
+from app.adapters.fakes.holidays import FakeHolidayCalendar
+from app.adapters.fakes.parser import FakeParser
+from app.adapters.fakes.repos import InMemoryBalanceRepo, InMemoryRequestRepo
+from app.adapters.fakes.seed import BALANCES, EMPLOYEES
+from app.adapters.sqlite.balances import SqliteBalanceRepo
+from app.adapters.sqlite.connection import connect, init_db, seed
+from app.adapters.sqlite.requests import SqliteRequestRepo
+from app.application.submit import SubmitLeaveRequest
+from app.domain.models import SYSTEM, LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
+from app.domain.reason_codes import ReasonCode
+
+
+def at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, month, day, hour, minute, tzinfo=TAIPEI)
+
+
+# 基準時間 FixedClock() = 11/24（二）09:00；「下週三」= 12/2
+NEXT_WED_FULL_DAY = ParsedRequest(
+    leave_type=LeaveType.ANNUAL,
+    start=at(12, 2, 8, 30),
+    end=at(12, 2, 17, 30),
+    date_span="下週三",
+    reason="家庭旅遊",
+)
+TODAY_FULL_DAY = replace(
+    NEXT_WED_FULL_DAY, start=at(11, 24, 8, 30), end=at(11, 24, 17, 30), date_span="今天"
+)
+
+
+class World:
+    """一次送出所需的全部 fakes；balances 與 requests 共用同一份餘額資料。"""
+
+    def __init__(self, parsed: ParsedRequest, balances: InMemoryBalanceRepo | None = None):
+        self.parser = FakeParser(parsed)
+        self.calendar = FakeHolidayCalendar()
+        self.directory = FakeDirectory()
+        # balance_store 是真正的資料；DEC-08 可能把 self.balances 換成會拋錯的包裝，斷言不能經過它
+        self.balance_store = self.balances = balances or InMemoryBalanceRepo()
+        self.requests = InMemoryRequestRepo(self.balances)
+
+    def service(self) -> SubmitLeaveRequest:
+        return SubmitLeaveRequest(
+            parser=self.parser,
+            calendar=self.calendar,
+            directory=self.directory,
+            balances=self.balances,
+            requests=self.requests,
+            clock=FixedClock(),
+        )
+
+    def submit(self, employee_id: str) -> LeaveRequest:
+        result = self.service().execute(employee_id, "請假原文", idempotency_key="key-1")
+        stored = self.requests.get(result.id)
+        assert stored == result, "回傳的結果必須就是存進資料庫的那一筆"
+        return stored
+
+    def reserved(self, employee_id: str, leave_type: LeaveType = LeaveType.ANNUAL) -> int:
+        return self.balance_store.get(employee_id, leave_type).reserved_minutes
+
+
+def test_dec_01_all_pass_approved_and_reserved():
+    # E003 特休剛好 8h，請 8h：可用餘額 == 申請時數的邊界
+    world = World(NEXT_WED_FULL_DAY)
+
+    result = world.submit("E003")
+
+    assert result.status is Status.APPROVED
+    assert result.reasons == ()
+    assert result.decided_by == SYSTEM
+    assert result.computed_minutes == 480
+    assert world.reserved("E003") == 480
+
+
+def test_dec_02_fail_only_rejected_not_reserved():
+    world = World(TODAY_FULL_DAY)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.REJECTED
+    assert result.reasons == (ReasonCode.ANNUAL_NOTICE_VIOLATION,)
+    assert result.decided_by == SYSTEM
+    assert world.reserved("E001") == 0
+
+
+def test_dec_03_fail_and_needs_human_escalates():
+    world = World(replace(TODAY_FULL_DAY, stated_hours=4))
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.HOURS_MISMATCH, ReasonCode.ANNUAL_NOTICE_VIOLATION)
+    assert world.reserved("E001") == 0
+
+
+def test_dec_04_lists_all_reasons_in_spec_order():
+    # E002 特休只有 2h。規則層產生的順序是 INSUFFICIENT → ANNUAL → HOURS，
+    # §4.4 的順序是 HOURS → INSUFFICIENT → ANNUAL；兩者不同才測得出排序。
+    world = World(replace(TODAY_FULL_DAY, stated_hours=4, ambiguities=("原因不明確",)))
+
+    result = world.submit("E002")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (
+        ReasonCode.PARSE_AMBIGUOUS,
+        ReasonCode.HOURS_MISMATCH,
+        ReasonCode.INSUFFICIENT_BALANCE,
+        ReasonCode.ANNUAL_NOTICE_VIOLATION,
+    )
+    assert world.reserved("E002") == 0
+
+
+def test_dec_05_no_leave_type():
+    world = World(replace(NEXT_WED_FULL_DAY, leave_type=None))
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.PARSE_NO_TYPE,)
+    assert {lt: world.reserved("E001", lt) for lt in LeaveType} == {lt: 0 for lt in LeaveType}
+
+
+def test_dec_06_no_start():
+    world = World(replace(NEXT_WED_FULL_DAY, start=None, end=None))
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.PARSE_NO_DATE,)
+    assert world.reserved("E001") == 0
+
+
+def test_dec_07_ambiguities_escalate():
+    world = World(replace(NEXT_WED_FULL_DAY, ambiguities=("半天未指明上下午",)))
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.PARSE_AMBIGUOUS,)
+    assert world.reserved("E001") == 0
+
+
+class Exploding:
+    """把 inner 的某個 method 換成拋例外，其餘照常轉呼叫。"""
+
+    def __init__(self, inner: object, method: str) -> None:
+        self._inner = inner
+        self._method = method
+
+    def __getattr__(self, name: str):
+        if name == self._method:
+
+            def explode(*args, **kwargs):
+                raise RuntimeError(f"injected failure in {name}")
+
+            return explode
+        return getattr(self._inner, name)
+
+
+@pytest.mark.parametrize(
+    ("stage", "method"),
+    [
+        ("parser", "parse"),
+        ("directory", "get_employee"),
+        ("balances", "get"),
+        ("calendar", "is_workday"),
+        ("requests", "approve_and_reserve"),
+    ],
+)
+def test_dec_08_stage_exception_never_approves(stage: str, method: str):
+    # 沒有注入時，這筆會被核准（E001 特休 40h，請 12/2 整天 8h）
+    world = World(NEXT_WED_FULL_DAY)
+    setattr(world, stage, Exploding(getattr(world, stage), method))
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
+    assert world.reserved("E001") == 0
+
+
+def test_dec_08_missing_balance_row_never_approves():
+    # BAL-06：員工在名錄，但查不到該假別的餘額列
+    without_e001_annual = InMemoryBalanceRepo(
+        b for b in BALANCES if (b.employee_id, b.leave_type) != ("E001", LeaveType.ANNUAL)
+    )
+    world = World(NEXT_WED_FULL_DAY, balances=without_e001_annual)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
+
+
+class RacedRequests:
+    """approve_and_reserve 被呼叫前，先讓「另一個寫入者」核准一筆 4h，使餘額版本號跳號。"""
+
+    def __init__(self, inner: InMemoryRequestRepo, balances: InMemoryBalanceRepo, races: int):
+        self._inner = inner
+        self._balances = balances
+        self._races_left = races
+
+    def approve_and_reserve(
+        self, request: LeaveRequest, *, balance_version: int, expected_request_version: int | None
+    ) -> bool:
+        if self._races_left > 0:
+            self._races_left -= 1
+            current = self._balances.get(request.employee_id, request.parsed.leave_type)
+            rival = replace(
+                request,
+                id=f"rival-{self._races_left}",
+                idempotency_key=None,
+                computed_minutes=Minutes(240),
+            )
+            won = self._inner.approve_and_reserve(
+                rival, balance_version=current.version, expected_request_version=None
+            )
+            assert won, "注入的搶先寫入本身必須成功，衝突才是真的"
+        return self._inner.approve_and_reserve(
+            request,
+            balance_version=balance_version,
+            expected_request_version=expected_request_version,
+        )
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_conc_05_conflict_once_retries_and_approves():
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = RacedRequests(world.requests, world.balances, races=1)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.APPROVED
+    assert world.reserved("E001") == 240 + 480
+
+
+def test_conc_05_conflict_twice_concurrent_update():
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = RacedRequests(world.requests, world.balances, races=2)
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.CONCURRENT_UPDATE,)
+    assert world.reserved("E001") == 240 + 240  # 只有兩筆搶先的，本筆沒有預留
+
+
+def test_conc_01_two_threads_one_approved(tmp_path: Path):
+    db = tmp_path / "leave.db"
+    init_db(db)
+    with closing(connect(db)) as conn:
+        seed(conn, EMPLOYEES, BALANCES)
+
+    days = (2, 3)  # 12/2（三）、12/3（四），各 8h；E003 特休只有 8h
+    barrier = threading.Barrier(len(days))
+    results: dict[int, LeaveRequest] = {}
+    errors: list[BaseException] = []
+
+    def submit(day: int) -> None:
+        parsed = replace(
+            NEXT_WED_FULL_DAY,
+            start=at(12, day, 8, 30),
+            end=at(12, day, 17, 30),
+            date_span=f"12/{day}",
+        )
+        service = SubmitLeaveRequest(
+            parser=FakeParser(parsed),
+            calendar=FakeHolidayCalendar(),
+            directory=FakeDirectory(),
+            balances=SqliteBalanceRepo(db),  # 每個 repo 每次操作各開自己的連線
+            requests=SqliteRequestRepo(db),
+            clock=FixedClock(),
+        )
+        barrier.wait()
+        try:
+            results[day] = service.execute("E003", f"12/{day} 特休", idempotency_key=f"key-{day}")
+        except BaseException as exc:  # 讓主執行緒看得到失敗原因
+            errors.append(exc)
+
+    threads = [threading.Thread(target=submit, args=(day,)) for day in days]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert errors == []
+    assert sorted(r.status for r in results.values()) == [Status.APPROVED, Status.PENDING_REVIEW]
+    loser = next(r for r in results.values() if r.status is Status.PENDING_REVIEW)
+    # 沒有樂觀鎖時，第二筆 UPDATE 會被 DB 的 CHECK 擋下 → INTERNAL_ERROR，這裡會抓到
+    assert loser.reasons == (ReasonCode.INSUFFICIENT_BALANCE,)
+    assert SqliteBalanceRepo(db).get("E003", LeaveType.ANNUAL).reserved_minutes == 480
