@@ -9,9 +9,11 @@ from enum import StrEnum
 
 from app.application.errors import Conflict, Forbidden, NotFound, Unprocessable
 from app.domain.errors import MissingBalanceError
-from app.domain.models import LeaveRequest, Principal, Status
+from app.domain.models import AuditEvent, LeaveRequest, Principal, Status
 from app.domain.policy import Action, can
 from app.domain.reason_codes import ReasonCode
+from app.ports.audit import AuditLog
+from app.ports.clock import Clock
 from app.ports.directory import Directory
 from app.ports.repositories import (
     BalanceRepository,
@@ -35,10 +37,14 @@ class ReviewLeaveRequest:
         directory: Directory,
         balances: BalanceRepository,
         requests: LeaveRequestRepository,
+        clock: Clock,
+        audit: AuditLog,
     ) -> None:
         self._directory = directory
         self._balances = balances
         self._requests = requests
+        self._clock = clock
+        self._audit = audit
 
     def execute(
         self, principal: Principal, request_id: str, action: ReviewAction, version: int
@@ -62,7 +68,7 @@ class ReviewLeaveRequest:
         # 版本相符 = 和剛才讀到的是同一份，而那份是 PENDING_REVIEW
         if not self._requests.update(rejected, expected_version=version):
             raise Conflict("申請已被其他人更新")
-        return replace(rejected, version=version + 1)
+        return self._audited(replace(rejected, version=version + 1))
 
     def _approve(self, principal: Principal, request: LeaveRequest, version: int) -> LeaveRequest:
         parsed = request.parsed
@@ -83,13 +89,25 @@ class ReviewLeaveRequest:
             except OverlappingRequestError:
                 raise Conflict("與已核准的申請時段重疊", ReasonCode.OVERLAPPING_REQUEST) from None
             if reserved:
-                return replace(approved, version=version + 1)
+                return self._audited(replace(approved, version=version + 1))
             # 失敗可能是申請被別人審了，也可能只是餘額版本變了；前者直接 409，後者重試
             current = self._requests.get(request.id)
             if current is None:
                 raise Conflict("申請已被其他人更新")
             _require_reviewable(current, version)
         raise Conflict("餘額持續被同時更新", ReasonCode.CONCURRENT_UPDATE)
+
+    def _audited(self, request: LeaveRequest) -> LeaveRequest:
+        """審核已寫入成功才記稽核（DEC-09）；409 的路徑不會走到這裡。"""
+        self._audit.record(
+            AuditEvent(
+                at=self._clock.now(),
+                actor=request.decided_by,
+                action=request.status,
+                request_id=request.id,
+            )
+        )
+        return request
 
 
 def _require_reviewable(request: LeaveRequest, version: int) -> None:

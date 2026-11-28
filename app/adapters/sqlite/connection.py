@@ -13,7 +13,7 @@ from pathlib import Path
 
 from app.domain.models import Balance, Employee
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 """必須和 schema.sql 最後的 PRAGMA user_version 一致。"""
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
