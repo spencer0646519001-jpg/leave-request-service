@@ -1,4 +1,4 @@
-"""CFG-01～03：待出題主管確認的設定值（spec §5），收到回覆只改 .env。"""
+"""CFG-01～03：待出題主管確認的設定值（spec §5），收到回覆只改 .env。LLM-10、LLM-14：LLM 設定。"""
 
 import pytest
 
@@ -72,3 +72,25 @@ def test_llm_10_missing_setting_fails_at_startup(missing: str):
 def test_llm_10_non_positive_timeout_or_concurrency_rejected(name: str, raw: str):
     with pytest.raises(ConfigError, match=name):
         load_config({**OPENAI_COMPAT_ENV, name: raw})
+
+
+# LLM-14：排隊期限選填，沒設定時等於 LLM_TIMEOUT_SECONDS（OPENAI_COMPAT_ENV 是 1.5）
+
+
+def test_llm_14_queue_timeout_defaults_to_call_timeout():
+    # 預設成 0 → 一排隊就逾時，正常尖峰也全部轉人工；預設成 None → 等於沒有期限
+    llm = load_config(OPENAI_COMPAT_ENV).llm.openai_compat
+
+    assert llm.queue_timeout_seconds == 1.5
+
+
+def test_llm_14_queue_timeout_reads_setting():
+    env = {**OPENAI_COMPAT_ENV, "LLM_QUEUE_TIMEOUT_SECONDS": "0.5"}
+
+    assert load_config(env).llm.openai_compat.queue_timeout_seconds == 0.5
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "abc"])
+def test_llm_14_non_positive_queue_timeout_rejected(raw: str):
+    with pytest.raises(ConfigError, match="LLM_QUEUE_TIMEOUT_SECONDS"):
+        load_config({**OPENAI_COMPAT_ENV, "LLM_QUEUE_TIMEOUT_SECONDS": raw})
