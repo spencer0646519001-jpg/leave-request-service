@@ -94,3 +94,10 @@ def test_llm_14_queue_timeout_reads_setting():
 def test_llm_14_non_positive_queue_timeout_rejected(raw: str):
     with pytest.raises(ConfigError, match="LLM_QUEUE_TIMEOUT_SECONDS"):
         load_config({**OPENAI_COMPAT_ENV, "LLM_QUEUE_TIMEOUT_SECONDS": raw})
+
+
+def test_llm_14_empty_queue_timeout_rejected():
+    # 「設了但是空字串」不是「沒設定」：和 DECISION_MODE、LEAVE_UNIT_MINUTES 一樣報錯，
+    # 不默默改用預設值（Codex review 42bc272 P2）
+    with pytest.raises(ConfigError, match="LLM_QUEUE_TIMEOUT_SECONDS"):
+        load_config({**OPENAI_COMPAT_ENV, "LLM_QUEUE_TIMEOUT_SECONDS": ""})

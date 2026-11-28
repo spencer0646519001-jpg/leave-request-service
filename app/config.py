@@ -82,10 +82,10 @@ def _openai_compat(env: Mapping[str, str]) -> OpenAICompatConfig:
     if concurrency <= 0:
         raise ConfigError(f"LLM_MAX_CONCURRENCY 必須是正整數，目前是 {concurrency_raw!r}")
 
-    # LLM-14：選填，沒設定時等於單次呼叫逾時；設了就必須是正數
+    # LLM-14：選填，沒設定時等於單次呼叫逾時；設了（含空字串）就必須是正數
     queue_raw = env.get("LLM_QUEUE_TIMEOUT_SECONDS")
     queue_timeout = (
-        timeout if not queue_raw else _positive_seconds("LLM_QUEUE_TIMEOUT_SECONDS", queue_raw)
+        timeout if queue_raw is None else _positive_seconds("LLM_QUEUE_TIMEOUT_SECONDS", queue_raw)
     )
 
     return OpenAICompatConfig(
