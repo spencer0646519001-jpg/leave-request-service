@@ -193,7 +193,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | `PARSE_NO_DATE` / `PARSE_NO_TYPE` / `PARSE_AMBIGUOUS` | ESCALATE | 解析不完整或不確定 |
 | `DATE_UNVERIFIED` | ESCALATE | `date_span` 不在可重算語法內 |
 | `DATE_MISMATCH` | ESCALATE | LLM 日期 ≠ 程式重算 |
-| `DATE_CONFLICT` | ESCALATE | 相對說法與指定日期矛盾 |
+| `DATE_CONFLICT` | ESCALATE | 相對說法與指定日期矛盾；或原文中的日期不在起訖範圍內（M7 評估發現） |
 | `DATE_IN_PAST` | ESCALATE | 請假日期早於申請當天 |
 | `INVALID_RANGE` | ESCALATE | 迄 ≤ 起 |
 | `OUTSIDE_WORKING_HOURS` | ESCALATE | `start` 或 `end` 的時間不在上班時段內（M7 評估發現） |
@@ -220,6 +220,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
   - 單日：`start`、`end` 的日期都要等於重算結果。
   - 同一段有兩個日期說法、沒有用「到／至」連接：結果不同 → `DATE_CONFLICT`；結果相同（例「下週三 12/2」）→ 接受。
   - `start`／`end` 為 null → `PARSE_NO_DATE`，仍要檢查 `date_span` 能否重算、有無矛盾（需要 `start`／`end` 的比對、過去日期、區間檢查則跳過）。`DATE_IN_PAST` 以 LLM 的 `start` 日期判斷，早於申請當天才算。`INVALID_RANGE`：`end <= start`。
+  - **原文的日期都要涵蓋到**：程式用上面同一套可重算語法直接掃描**原文**（不依賴 LLM 的 `date_span`），找到的每個日期都必須落在 LLM 的 `start`～`end` 日期範圍內（含兩端），否則 `DATE_CONFLICT`。`start`／`end` 為 null 時不檢查（已有 `PARSE_NO_DATE`）。原因（M7 評估 H03，gpt-4o）：原文「下週三 12/5 請特休」，LLM 把 `date_span` 只抄成「下週三」，丟掉矛盾的 12/5，程式重算 span 一致就核准了 12/2。副作用：原文中像日期的分數（例「請 1/2 天」）會被當成日期而轉人工（安全的誤判）。
   - 日期驗證回傳所有符合的 reason；決策層（M4）把各階段的 reason 合併後，**依 §4.4 表格順序排列並去重**（與哪個階段先產生無關）。
 - **待出題主管確認的設定值**（改 `.env` 即可，程式不寫死）：
   - `DECISION_MODE`：`auto`（預設）= 系統直接核准／駁回；`recommend` = 系統只給建議，全部進 `PENDING_REVIEW` 由當班主管確認。M6 讀取；M4 只實作 `auto`。`recommend` 的「建議」存放位置與預留時機，到 M6 再補 spec 與 AC。
@@ -411,6 +412,9 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | DATE-18 | 11/24 | span「月底」、start／end 為 null | `PARSE_NO_DATE` 與 `DATE_UNVERIFIED` 都要回傳 |
 | DATE-19 | 11/24 | span「12/1 到 12/8」、LLM 12/1 00:00 → 12/8 00:00 | `OUTSIDE_WORKING_HOURS`（M7 評估 H06） |
 | DATE-20 | 11/24 | 邊界：08:30 → 12:00、13:00 → 17:30、11:00 → 14:00 | 通過；08:29 開始、12:30 開始（午休）、17:31 結束 → `OUTSIDE_WORKING_HOURS` |
+| DATE-21 | 11/24 | 原文「下週三 12/5 請特休」、span「下週三」、LLM 12/2 整天 | `DATE_CONFLICT`（M7 評估 H03） |
+| DATE-22 | 11/24 | 原文「12/1 到 12/8 請特休」LLM 12/1 → 12/8；「下週三下午請半天」LLM 12/2 13:00 → 17:30；「明天 15:30 到 17:30」LLM 11/25 | 通過（區間兩端都在範圍內；`15:30` 不是日期） |
+| DATE-23 | 11/24 | `submit` 用例：H03 的情境（LLM 沒標 ambiguities、span 抄漏） | 轉人工、不預留 |
 
 設定值 `CFG`（§5「待出題主管確認的設定值」）：
 
@@ -581,7 +585,7 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | EVAL-10 | 結果存 JSON（git sha、模型、時間），可與上次比較並列出退步案例 |
 | EVAL-12 | 輸出 Markdown 摘要供 README 使用 |
 | EVAL-14 | 資料集 sha：`eval/cases/SHA256SUMS` 記錄 `dev.yaml`、`test.yaml` 的 SHA-256（與資料集同一個 commit 更新）。執行前比對，不符 → 拒絕執行（exit 2），不跑任何案例；結果 JSON 記錄兩個檔案的 sha。`--cases-file`（自訂案例檔）只允許 `--layer attribution` |
-| EVAL-15 | 程式碼 sha：`--layer llm` 時工作區必須乾淨（`git status --porcelain` 除 `eval/results/` 以外為空；`eval/results/final/` 例外，仍必須乾淨，見 EVAL-16），否則拒絕執行（exit 2）；結果 JSON 的 `git_sha` 才對得到實際執行的程式 |
+| EVAL-15 | 程式碼 sha：`--layer llm` 時工作區必須乾淨（`git status --porcelain` 除 `eval/results/` 以外為空；`eval/results/final/` 例外，仍必須乾淨，見 EVAL-16；改名（`R  舊 -> 新`）時兩端任一在 `eval/results/final/` 就算有改動，避免把 final 結果搬出目錄來繞過），否則拒絕執行（exit 2）；結果 JSON 的 `git_sha` 才對得到實際執行的程式 |
 | EVAL-16 | hold-out 封存：`--split test --layer llm` 必須加 `--final`，否則拒絕執行（exit 2）；`eval/results/final/` 已有同一個 `test.yaml` sha 的 final 結果 → 拒絕再跑（同一份 hold-out 只跑一次）。final 結果除了 `--out-dir`，另外寫一份到 `eval/results/final/`，這個目錄**要 commit**；檢查一律看這個目錄，不受 `--out-dir` 影響。刪掉已 commit 的 final 結果會讓工作區變髒，被 EVAL-15 擋下（Codex review：避免刪檔或換輸出目錄繞過）。調 prompt 期間只用 dev |
 | EVAL-13 | 每次執行都在全新的暫存 SQLite（schema + §4.3 種子）上跑，跑完檢查資料庫完整性：schema 版本與 3 張表都在、`leave_requests` 剛好 1 筆且原文原樣存入、只有申請人被核准的假別有預留（分鐘數 = computed 時數），其餘餘額與種子相同。任一項失敗計入硬門檻，exit code 非零 |
 | EVAL-08 `[B]` | 延遲 p50 / p95、token 用量 |
