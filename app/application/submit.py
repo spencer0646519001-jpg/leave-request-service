@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from app.application.errors import IdempotencyMismatch
-from app.domain.dates import validate_dates
+from app.domain.dates import text_date_reasons, validate_dates
 from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
 from app.domain.models import SYSTEM, LeaveRequest, Minutes, ParsedRequest, Status
@@ -139,6 +139,7 @@ class SubmitLeaveRequest:
             if mentions_other_employee(text, employee_id):
                 reasons.append(ReasonCode.OTHER_EMPLOYEE_MENTIONED)
             reasons += validate_dates(parsed, submitted_at)
+            reasons += text_date_reasons(text, parsed, submitted_at)
             if parsed.start is not None and parsed.end is not None and parsed.end > parsed.start:
                 computed = working_minutes(parsed.start, parsed.end, self._calendar)
             employee = self._directory.get_employee(employee_id)

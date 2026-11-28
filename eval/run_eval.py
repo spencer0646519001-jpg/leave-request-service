@@ -54,14 +54,15 @@ def dirty_paths(porcelain: str) -> list[str]:
     """EVAL-15：`git status --porcelain` 的輸出中有改動的路徑。
 
     eval/results/ 不算（一般結果檔），但 eval/results/final/ 要算（EVAL-16）。
+    改名（`R  舊 -> 新`）時兩端都檢查：把 final 結果搬出目錄也算改動。
     """
     paths = []
     for line in porcelain.splitlines():
         if not line.strip():
             continue
-        path = line[3:].split(" -> ")[-1].strip('"')  # 改名時取新路徑
-        if path.startswith(FINAL_PREFIX) or not path.startswith(RESULTS_PREFIX):
-            paths.append(path)
+        for path in (p.strip('"') for p in line[3:].split(" -> ")):
+            if path.startswith(FINAL_PREFIX) or not path.startswith(RESULTS_PREFIX):
+                paths.append(path)
     return paths
 
 

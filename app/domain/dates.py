@@ -14,14 +14,16 @@ TAIPEI = ZoneInfo("Asia/Taipei")
 WEEKDAYS = "一二三四五六日"
 RELATIVE_DAYS = {"今天": 0, "明天": 1, "後天": 2}
 
-PHRASE = re.compile(
-    r"\s*(?:"
+_PHRASES = (
     r"(?P<relative>今天|明天|後天)"
     rf"|(?P<week>這|下)週(?P<weekday>[{WEEKDAYS}])"
-    r"|(?P<m1>\d{1,2})/(?P<d1>\d{1,2})"
-    r"|(?P<m2>\d{1,2})月(?P<d2>\d{1,2})日"
-    r")\s*"
+    r"|(?<!\d)(?P<m1>\d{1,2})/(?P<d1>\d{1,2})(?!\d)"
+    r"|(?<!\d)(?P<m2>\d{1,2})月(?P<d2>\d{1,2})日"
 )
+"""可重算語法（§5）。date_span 的重算與原文掃描共用這一份。"""
+
+PHRASE = re.compile(rf"\s*(?:{_PHRASES})\s*")
+TEXT_DATE = re.compile(_PHRASES)
 RANGE_SEPARATOR = re.compile(r"[到至]")
 
 
@@ -78,8 +80,18 @@ def text_date_reasons(
     """§5「原文的日期都要涵蓋到」：掃描原文（不靠 date_span）。
 
     原文中的日期不在 start～end 的日期範圍內 → DATE_CONFLICT（M7 評估 H03）。
+    認得語法、卻不是存在的日期（例 2/30）也算，寧可轉人工。
     """
-    raise NotImplementedError
+    if parsed.start is None or parsed.end is None:
+        return ()
+    today = submitted_at.astimezone(TAIPEI).date()
+    first = parsed.start.astimezone(TAIPEI).date()
+    last = parsed.end.astimezone(TAIPEI).date()
+    for match in TEXT_DATE.finditer(text):
+        day = _phrase_to_date(match, today)
+        if day is None or not first <= day <= last:
+            return (ReasonCode.DATE_CONFLICT,)
+    return ()
 
 
 def _in_working_hours(at: datetime) -> bool:
