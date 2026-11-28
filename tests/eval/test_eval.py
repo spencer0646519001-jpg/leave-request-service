@@ -549,13 +549,20 @@ def test_eval_15_llm_layer_refuses_dirty_workspace(tmp_path):
 def test_eval_15_default_path_checks_real_git_status(tmp_path, monkeypatch):
     # 沒有注入 workspace_status 時（正式 CLI），也必須檢查 git status；
     # 透過 eval.run_eval.git_status_porcelain 呼叫，這裡替換它模擬髒工作區
-    monkeypatch.setattr("eval.run_eval.git_status_porcelain", lambda: " M app/x.py\n")
+    calls = []
+
+    def dirty_status() -> str:
+        calls.append("git status")
+        return " M app/x.py\n"
+
+    monkeypatch.setattr("eval.run_eval.git_status_porcelain", dirty_status)
 
     code = main(
         ["--split", "dev", "--layer", "llm", "--out-dir", str(tmp_path / "r")], env=OPENAI_ENV
     )
 
     assert code == 2
+    assert calls == ["git status"], "被擋下的原因必須是 git status，不是別的檢查"
 
 
 def test_eval_15_git_status_porcelain_reports_untracked_file(tmp_path):
@@ -571,6 +578,13 @@ def test_eval_15_results_dir_does_not_count_as_dirty():
     assert dirty_paths("?? eval/resultsX.py\n") == ["eval/resultsX.py"]  # 只排除那個目錄
 
 
+def test_eval_15_deleting_committed_final_result_counts_as_dirty():
+    # EVAL-16：刪掉已 commit 的 final 結果來重跑 hold-out，必須被擋下
+    deleted = " D eval/results/final/20261128T230000-llm-test.json\n"
+
+    assert dirty_paths(deleted) == ["eval/results/final/20261128T230000-llm-test.json"]
+
+
 def test_eval_16_test_split_requires_final(tmp_path, capsys):
     code = main(
         ["--split", "test", "--layer", "llm", "--out-dir", str(tmp_path / "r")],
@@ -583,8 +597,9 @@ def test_eval_16_test_split_requires_final(tmp_path, capsys):
 
 
 def test_eval_16_final_runs_only_once_per_dataset_sha(tmp_path, capsys):
-    out = tmp_path / "r"
-    out.mkdir()
+    # final 紀錄在固定的 final 目錄；換一個 --out-dir 也繞不過（Codex review）
+    final_dir = tmp_path / "final"
+    final_dir.mkdir()
     test_sha = sha256(CASES_DIR / "test.yaml")
     previous = {
         "split": "test",
@@ -592,12 +607,13 @@ def test_eval_16_final_runs_only_once_per_dataset_sha(tmp_path, capsys):
         "final": True,
         "dataset_sha256": {"test.yaml": test_sha},
     }
-    (out / "previous.json").write_text(json.dumps(previous), encoding="utf-8")
+    (final_dir / "previous.json").write_text(json.dumps(previous), encoding="utf-8")
 
     code = main(
-        ["--split", "test", "--layer", "llm", "--final", "--out-dir", str(out)],
+        ["--split", "test", "--layer", "llm", "--final", "--out-dir", str(tmp_path / "other")],
         env=OPENAI_ENV,
         workspace_status=clean_workspace,
+        final_dir=final_dir,
     )
 
     assert code == 2
