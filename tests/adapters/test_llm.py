@@ -122,7 +122,7 @@ def test_llm_02_bad_json_repaired_in_two_calls():
     first, repair = transport.payloads
     # repair 要讓 LLM 看到自己上次的壞輸出，不是把原 payload 原封不動重送
     assert repair != first
-    assert BAD_JSON in json.dumps(repair, ensure_ascii=False)
+    assert BAD_JSON in [m["content"] for m in repair["messages"]]
 
 
 def test_llm_03_bad_json_twice_raises_bad_output():

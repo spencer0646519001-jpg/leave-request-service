@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from app.domain.models import ParsedRequest
@@ -14,6 +14,6 @@ class ParserBadOutput(Exception):
 
 @runtime_checkable
 class LeaveParser(Protocol):
-    def parse(self, text: str, today: date) -> ParsedRequest:
-        """失敗時丟出 ParserTimeout 或 ParserBadOutput。"""
+    def parse(self, text: str, submitted_at: datetime) -> ParsedRequest:
+        """submitted_at 必須帶時區。失敗時丟出 ParserTimeout 或 ParserBadOutput。"""
         ...

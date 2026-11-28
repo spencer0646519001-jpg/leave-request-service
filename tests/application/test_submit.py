@@ -210,6 +210,19 @@ def test_llm_11_parser_failure_maps_to_llm_reason(error: Exception, reason: Reas
     assert world.reserved("E001") == 0
 
 
+def test_llm_06_submit_passes_aware_submitted_at_to_parser():
+    # 只傳日期或 naive 時間，真的 parser 無法把 submitted_at 與時區放進 payload
+    world = World(NEXT_WED_FULL_DAY)
+
+    world.submit("E001")
+
+    (text, submitted_at), *_ = world.parser.calls
+    assert text == "請假原文"
+    assert isinstance(submitted_at, datetime)
+    assert submitted_at.utcoffset() is not None
+    assert submitted_at == FixedClock().now()
+
+
 def test_dec_08_missing_balance_row_never_approves():
     # BAL-06：員工在名錄，但查不到該假別的餘額列
     without_e001_annual = InMemoryBalanceRepo(
