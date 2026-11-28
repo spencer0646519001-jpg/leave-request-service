@@ -14,7 +14,7 @@ from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
 from app.domain.models import SYSTEM, LeaveRequest, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
-from app.domain.rules import check_rules, mentions_other_employee
+from app.domain.rules import check_rules, mentions_other_employee, overlaps
 from app.domain.work_calendar import working_minutes
 from app.ports.clock import Clock
 from app.ports.directory import Directory
@@ -24,6 +24,7 @@ from app.ports.repositories import (
     BalanceRepository,
     DuplicateRequestError,
     LeaveRequestRepository,
+    OverlappingRequestError,
 )
 
 _STATUS = {
@@ -123,6 +124,9 @@ class SubmitLeaveRequest:
                 )
             except DuplicateRequestError:
                 raise
+            except OverlappingRequestError:
+                # 規則階段之後才有人核准了重疊的申請（例如不同假別的並發送出，§6.4）
+                return self._record(draft, decide([ReasonCode.OVERLAPPING_REQUEST]))
             except Exception:
                 return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
             if reserved:
@@ -140,6 +144,12 @@ class SubmitLeaveRequest:
                 reasons.append(ReasonCode.OTHER_EMPLOYEE_MENTIONED)
             reasons += validate_dates(parsed, submitted_at)
             reasons += text_date_reasons(text, parsed, submitted_at)
+            if (
+                parsed.start is not None
+                and parsed.end is not None
+                and overlaps(parsed.start, parsed.end, self._requests.list_approved(employee_id))
+            ):
+                reasons.append(ReasonCode.OVERLAPPING_REQUEST)
             if parsed.start is not None and parsed.end is not None and parsed.end > parsed.start:
                 computed = working_minutes(parsed.start, parsed.end, self._calendar)
             employee = self._directory.get_employee(employee_id)

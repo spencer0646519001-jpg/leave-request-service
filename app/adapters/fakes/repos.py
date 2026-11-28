@@ -4,7 +4,8 @@ from dataclasses import replace
 
 from app.adapters.fakes.seed import BALANCES
 from app.domain.models import Balance, LeaveRequest, LeaveType, Minutes, Status
-from app.ports.repositories import DuplicateRequestError
+from app.domain.rules import overlaps
+from app.ports.repositories import DuplicateRequestError, OverlappingRequestError
 
 
 class InMemoryBalanceRepo:
@@ -72,6 +73,9 @@ class InMemoryRequestRepo:
             balance = balances._rows.get(key)
             if balance is None or balance.version != balance_version:
                 return False
+            parsed = request.parsed
+            if overlaps(parsed.start, parsed.end, self.list_approved(request.employee_id)):
+                raise OverlappingRequestError(request.id)
             if expected_request_version is None:
                 if request.id in self._rows:
                     raise ValueError(f"request {request.id} already exists")
@@ -94,6 +98,13 @@ class InMemoryRequestRepo:
             )
             self._rows[request.id] = stored
             return True
+
+    def list_approved(self, employee_id: str) -> list[LeaveRequest]:
+        return [
+            r
+            for r in self._rows.values()
+            if r.employee_id == employee_id and r.status is Status.APPROVED
+        ]
 
     def list_pending(self) -> list[LeaveRequest]:
         pending = [r for r in self._rows.values() if r.status is Status.PENDING_REVIEW]

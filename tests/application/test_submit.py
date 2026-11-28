@@ -277,6 +277,12 @@ class RacedRequests:
                 request,
                 id=f"rival-{self._races_left}",
                 idempotency_key=None,
+                # 換到不重疊的時段（12/3、12/4 上午 4h），才是純粹的版本衝突，不觸發重疊規則
+                parsed=replace(
+                    request.parsed,
+                    start=at(12, 3 + self._races_left, 8, 30),
+                    end=at(12, 3 + self._races_left, 12, 30),
+                ),
                 computed_minutes=Minutes(240),
             )
             won = self._inner.approve_and_reserve(
