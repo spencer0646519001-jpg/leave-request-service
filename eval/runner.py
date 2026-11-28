@@ -8,6 +8,7 @@ from pathlib import Path
 from app.adapters.fakes.clock import FixedClock
 from app.adapters.fakes.directory import FakeDirectory
 from app.adapters.fakes.seed import BALANCES, EMPLOYEES
+from app.adapters.sqlite.audit import SqliteAuditLog
 from app.adapters.sqlite.balances import SqliteBalanceRepo
 from app.adapters.sqlite.connection import connect, init_db, seed
 from app.adapters.sqlite.requests import SqliteRequestRepo
@@ -75,6 +76,7 @@ def run_once(
         balances=SqliteBalanceRepo(db_path),
         requests=SqliteRequestRepo(db_path),
         clock=FixedClock(case.submitted_at),
+        audit=SqliteAuditLog(db_path),
     ).execute(case.user_id, case.text, idempotency_key=None)
 
     approval = None

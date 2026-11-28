@@ -1,4 +1,4 @@
-"""DEC-01～08、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
+"""DEC-01～09、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
 
 import threading
 from contextlib import closing
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.adapters.fakes.audit import InMemoryAuditLog
 from app.adapters.fakes.clock import TAIPEI, FixedClock
 from app.adapters.fakes.directory import FakeDirectory
 from app.adapters.fakes.holidays import FakeHolidayCalendar
@@ -18,9 +19,18 @@ from app.adapters.sqlite.balances import SqliteBalanceRepo
 from app.adapters.sqlite.connection import connect, init_db, seed
 from app.adapters.sqlite.requests import SqliteRequestRepo
 from app.application.submit import SubmitLeaveRequest
-from app.domain.models import SYSTEM, LeaveRequest, LeaveType, Minutes, ParsedRequest, Status
+from app.domain.models import (
+    SYSTEM,
+    AuditEvent,
+    LeaveRequest,
+    LeaveType,
+    Minutes,
+    ParsedRequest,
+    Status,
+)
 from app.domain.reason_codes import ReasonCode
 from app.ports.parser import ParserBadOutput, ParserTimeout
+from app.ports.repositories import DuplicateRequestError
 
 
 def at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
@@ -50,6 +60,7 @@ class World:
         # balance_store 是真正的資料；DEC-08 可能把 self.balances 換成會拋錯的包裝，斷言不能經過它
         self.balance_store = self.balances = balances or InMemoryBalanceRepo()
         self.requests = InMemoryRequestRepo(self.balances)
+        self.audit = InMemoryAuditLog()
 
     def service(self) -> SubmitLeaveRequest:
         return SubmitLeaveRequest(
@@ -59,6 +70,7 @@ class World:
             balances=self.balances,
             requests=self.requests,
             clock=FixedClock(),
+            audit=self.audit,
         )
 
     def submit(self, employee_id: str, text: str = "請假原文") -> LeaveRequest:
@@ -345,6 +357,7 @@ def test_conc_01_two_threads_one_approved(tmp_path: Path):
             balances=SqliteBalanceRepo(db),  # 每個 repo 每次操作各開自己的連線
             requests=SqliteRequestRepo(db),
             clock=FixedClock(),
+            audit=InMemoryAuditLog(),
         )
         barrier.wait()
         try:
@@ -438,3 +451,117 @@ def test_rule_13_overlap_lookup_failure_never_approves():
     assert result.status is Status.PENDING_REVIEW
     assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
     assert world.reserved("E001") == 0
+
+
+# ---------- DEC-09 AuditLog ----------
+
+
+def _parser_timeout(world: World) -> None:
+    world.parser = FakeParser(error=ParserTimeout())
+
+
+def _conflict_twice(world: World) -> None:
+    world.requests = RacedRequests(world.requests, world.balances, races=2)
+
+
+@pytest.mark.parametrize(
+    ("parsed", "arrange", "status"),
+    [
+        (NEXT_WED_FULL_DAY, None, Status.APPROVED),
+        (TODAY_FULL_DAY, None, Status.REJECTED),
+        (replace(TODAY_FULL_DAY, stated_hours=4), None, Status.PENDING_REVIEW),
+        (NEXT_WED_FULL_DAY, _parser_timeout, Status.PENDING_REVIEW),
+        (NEXT_WED_FULL_DAY, _conflict_twice, Status.PENDING_REVIEW),
+    ],
+    ids=["approve", "reject", "escalate", "llm_timeout", "concurrent_update"],
+)
+def test_dec_09_every_submit_outcome_audited(parsed, arrange, status: Status):
+    # 每條 return 分支（含核准成功直接 return、fail-closed 轉人工）都要留下剛好 1 筆
+    world = World(parsed)
+    if arrange is not None:
+        arrange(world)
+
+    result = world.submit("E001")
+
+    assert result.status is status
+    assert world.audit.events == [
+        AuditEvent(at=FixedClock().now(), actor=SYSTEM, action=status, request_id=result.id)
+    ]
+
+
+def test_dec_09_idempotent_replay_not_audited():
+    world = World(NEXT_WED_FULL_DAY)
+
+    first = world.submit("E001")
+    replayed = world.submit("E001")  # 同一個 Idempotency-Key 重送
+
+    assert replayed == first
+    assert [e.request_id for e in world.audit.events] == [first.id]
+
+
+def test_dec_09_decision_write_failure_not_audited():
+    # 駁回紀錄寫不進去 → 例外往外拋（DEC-08 附註），而且不能留下「不存在的決策」的稽核
+    world = World(TODAY_FULL_DAY)
+    world.requests = Exploding(world.requests, "add")
+
+    with pytest.raises(RuntimeError, match="injected failure in add"):
+        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+
+    assert world.audit.events == []
+
+
+def test_dec_09_failed_reservation_audits_fallback_not_approval():
+    # 先寫 APPROVED 稽核再預留的實作：預留失敗時會留下一筆沒發生過的核准
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = Exploding(world.requests, "approve_and_reserve")
+
+    result = world.submit("E001")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert [(e.action, e.request_id) for e in world.audit.events] == [
+        (Status.PENDING_REVIEW, result.id)
+    ]
+
+
+def test_dec_09_audit_failure_propagates_after_decision_stored():
+    # spec DEC-09 寫入時機：稽核失敗不能被吞掉（也不能被 fail-closed 改寫成另一個決策）
+    world = World(NEXT_WED_FULL_DAY)
+    world.audit = Exploding(world.audit, "record")
+
+    with pytest.raises(RuntimeError, match="injected failure in record"):
+        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+
+    stored = world.requests.find_by_idempotency_key("E001", "key-1")
+    assert stored is not None
+    assert stored.status is Status.APPROVED
+    assert world.reserved("E001") == 480
+
+
+class DuplicateKeyRace:
+    """approve_and_reserve 前，另一個同 key 的請求搶先核准並寫入；本筆撞 UNIQUE（IDEM-05）。"""
+
+    def __init__(self, inner: InMemoryRequestRepo) -> None:
+        self._inner = inner
+
+    def approve_and_reserve(
+        self, request: LeaveRequest, *, balance_version: int, expected_request_version: int | None
+    ) -> bool:
+        winner = replace(request, id="winner")
+        assert self._inner.approve_and_reserve(
+            winner, balance_version=balance_version, expected_request_version=None
+        )
+        raise DuplicateRequestError(request.employee_id, request.idempotency_key)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def test_dec_09_duplicate_key_race_loser_not_audited():
+    # 輸家走 DuplicateRequestError 的 catch 路徑回傳贏家的結果，不能再記一筆
+    world = World(NEXT_WED_FULL_DAY)
+    world.requests = DuplicateKeyRace(world.requests)
+
+    result = world.service().execute("E001", "請假原文", idempotency_key="key-1")
+
+    assert result.id == "winner"
+    assert world.audit.events == []

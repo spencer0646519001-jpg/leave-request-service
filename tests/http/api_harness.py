@@ -19,6 +19,7 @@ from app.adapters.fakes.parser import FakeParser
 from app.adapters.fakes.seed import BALANCES, EMPLOYEES
 from app.adapters.http.app import create_app
 from app.adapters.identity.header import HeaderIdentity
+from app.adapters.sqlite.audit import SqliteAuditLog
 from app.adapters.sqlite.connection import connect, init_db, seed
 from app.bootstrap import build_sqlite_repos
 from app.domain.models import LeaveType, ParsedRequest
@@ -54,6 +55,7 @@ class ApiWorld:
             calendar=FakeHolidayCalendar(),
             clock=FixedClock(),
             repos=build_sqlite_repos(db),
+            audit=SqliteAuditLog(db),
         )
         # 500 要以回應的形式拿到，SCALE-03 才能斷言「沒有 500」
         self.client = TestClient(app, raise_server_exceptions=False)
@@ -101,6 +103,16 @@ class ApiWorld:
     def count_requests(self) -> int:
         with closing(connect(self.db)) as conn:
             return conn.execute("SELECT count(*) FROM leave_requests").fetchone()[0]
+
+    def audit_rows(self) -> list[tuple[str, str, str, str]]:
+        """audit_log 依寫入順序的 (at, actor, action, request_id)。"""
+        with closing(connect(self.db)) as conn:
+            return [
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT at, actor, action, request_id FROM audit_log ORDER BY id"
+                )
+            ]
 
     def stored_status(self, request_id: str) -> str:
         with closing(connect(self.db)) as conn:

@@ -2,6 +2,8 @@
 
 fail-closed：任何階段拋例外都轉成轉人工（INTERNAL_ERROR 等），絕不核准、不預留。
 唯一的例外是寫入轉人工／駁回紀錄本身失敗：那時已無處記錄，直接往外拋（§8 M4 附註）。
+
+每個決策寫入成功後才寫稽核（DEC-09）；稽核失敗直接往外拋，不改寫已存下的決策。
 """
 
 import uuid
@@ -12,10 +14,11 @@ from app.application.errors import IdempotencyMismatch
 from app.domain.dates import text_date_reasons, validate_dates
 from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
-from app.domain.models import SYSTEM, LeaveRequest, Minutes, ParsedRequest, Status
+from app.domain.models import SYSTEM, AuditEvent, LeaveRequest, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
 from app.domain.rules import check_rules, mentions_other_employee, overlaps
 from app.domain.work_calendar import working_minutes
+from app.ports.audit import AuditLog
 from app.ports.clock import Clock
 from app.ports.directory import Directory
 from app.ports.holidays import HolidayCalendar
@@ -55,6 +58,7 @@ class SubmitLeaveRequest:
         balances: BalanceRepository,
         requests: LeaveRequestRepository,
         clock: Clock,
+        audit: AuditLog,
     ) -> None:
         self._parser = parser
         self._calendar = calendar
@@ -62,6 +66,7 @@ class SubmitLeaveRequest:
         self._balances = balances
         self._requests = requests
         self._clock = clock
+        self._audit = audit
 
     def execute(self, employee_id: str, text: str, idempotency_key: str | None) -> LeaveRequest:
         """同員工同 key 重送 → 回傳第一次的結果，不再呼叫 LLM、不重複預留（§6.4 冪等）。"""
@@ -130,7 +135,7 @@ class SubmitLeaveRequest:
             except Exception:
                 return self._record(draft, decide([ReasonCode.INTERNAL_ERROR]))
             if reserved:
-                return approved
+                return self._audited(approved)
         return self._record(draft, decide([ReasonCode.CONCURRENT_UPDATE]))
 
     def _evaluate(
@@ -168,6 +173,17 @@ class SubmitLeaveRequest:
     def _record(self, draft: LeaveRequest, decision: Decision) -> LeaveRequest:
         request = replace(draft, status=_STATUS[decision.outcome], reasons=decision.reasons)
         self._requests.add(request)
+        return self._audited(request)
+
+    def _audited(self, request: LeaveRequest) -> LeaveRequest:
+        self._audit.record(
+            AuditEvent(
+                at=request.submitted_at,
+                actor=request.decided_by,
+                action=request.status,
+                request_id=request.id,
+            )
+        )
         return request
 
 

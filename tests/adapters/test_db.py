@@ -1,4 +1,4 @@
-"""DB-01～08、11～14：資料庫本身就擋住壞資料（spec §6.5、§8 M4b）。
+"""DB-01～08、11～15：資料庫本身就擋住壞資料（spec §6.5、§8 M4b）。
 
 這些測試直接對 SQLite 下原始 SQL，繞過應用程式邏輯。
 """
@@ -13,6 +13,7 @@ import pytest
 
 from app.adapters.fakes.clock import TAIPEI
 from app.adapters.fakes.seed import BALANCES, EMPLOYEES
+from app.adapters.sqlite.audit import SqliteAuditLog
 from app.adapters.sqlite.connection import (
     SCHEMA_VERSION,
     SchemaVersionError,
@@ -25,6 +26,7 @@ from app.adapters.sqlite.connection import (
 from app.adapters.sqlite.requests import SqliteRequestRepo
 from app.domain.models import (
     SYSTEM,
+    AuditEvent,
     LeaveRequest,
     Minutes,
     Status,
@@ -192,3 +194,24 @@ def test_db_13_hours_stored_as_minutes(db: Path, conn: sqlite3.Connection):
 @pytest.mark.skipif(sys.platform == "win32", reason="DB-14：POSIX 才檢查檔案權限（spec 預先定義）")
 def test_db_14_db_file_mode_0600(db: Path):
     assert db.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["UPDATE audit_log SET actor = 'M001'", "DELETE FROM audit_log"],
+    ids=["update", "delete"],
+)
+def test_db_15_audit_log_update_delete_aborted(db: Path, conn: sqlite3.Connection, sql: str):
+    SqliteAuditLog(db).record(
+        AuditEvent(
+            at=datetime(2026, 11, 24, 9, tzinfo=TAIPEI),
+            actor=SYSTEM,
+            action=Status.APPROVED,
+            request_id="R1",
+        )
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="audit_log is append-only"):
+        conn.execute(sql)
+
+    assert [tuple(r) for r in conn.execute("SELECT actor FROM audit_log")] == [(SYSTEM,)]

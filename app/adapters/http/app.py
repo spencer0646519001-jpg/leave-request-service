@@ -21,6 +21,7 @@ from app.application.queries import LeaveQueries
 from app.application.review import ReviewLeaveRequest
 from app.application.submit import SubmitLeaveRequest
 from app.domain.models import Principal
+from app.ports.audit import AuditLog
 from app.ports.clock import Clock
 from app.ports.directory import Directory
 from app.ports.holidays import HolidayCalendar
@@ -42,6 +43,7 @@ def create_app(
     calendar: HolidayCalendar,
     clock: Clock,
     repos: Repositories,
+    audit: AuditLog,
 ) -> FastAPI:
     submit = SubmitLeaveRequest(
         parser=parser,
@@ -50,9 +52,14 @@ def create_app(
         balances=repos.balances,
         requests=repos.requests,
         clock=clock,
+        audit=audit,
     )
     review = ReviewLeaveRequest(
-        directory=directory, balances=repos.balances, requests=repos.requests
+        directory=directory,
+        balances=repos.balances,
+        requests=repos.requests,
+        clock=clock,
+        audit=audit,
     )
     queries = LeaveQueries(
         directory=directory, requests=repos.read_requests, balances=repos.read_balances

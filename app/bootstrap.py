@@ -20,6 +20,7 @@ from app.adapters.holidays.csv_calendar import CsvHolidayCalendar
 from app.adapters.http.app import create_app
 from app.adapters.identity.header import HeaderIdentity
 from app.adapters.llm.openai_compat import OpenAICompatParser
+from app.adapters.sqlite.audit import SqliteAuditLog
 from app.adapters.sqlite.balances import SqliteBalanceRepo
 from app.adapters.sqlite.connection import open_db
 from app.adapters.sqlite.requests import SqliteRequestRepo
@@ -78,4 +79,5 @@ def build_app(env: Mapping[str, str] | None = None) -> FastAPI:
         calendar=build_calendar(),
         clock=SystemClock(),
         repos=build_sqlite_repos(db_path),
+        audit=SqliteAuditLog(db_path),
     )

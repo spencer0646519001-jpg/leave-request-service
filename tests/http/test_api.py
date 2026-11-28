@@ -1,4 +1,4 @@
-"""M6：API、身分、權限、冪等、審核（spec §6.1、§6.2、§6.4、§8 M6）。
+"""M6：API、身分、權限、冪等、審核、稽核（spec §6.1、§6.2、§6.4、§8 M6、DEC-09）。
 
 並發相關（IDEM-05、CONC-02、SCALE-03）在 test_api_concurrency.py。
 回應的時數一律是小時（內部存分鐘）。
@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 from api_harness import NEXT_WED_AMBIGUOUS, NEXT_WED_FULL_DAY, at
 
+from app.adapters.fakes.clock import FixedClock
 from app.domain.models import LeaveType, ParsedRequest
 from app.ports.parser import ParserTimeout
 
@@ -362,3 +363,53 @@ def test_rev_03_manual_approve_overlapping_409(make_api):
     assert response.json()["error"] == "OVERLAPPING_REQUEST"
     assert api.stored_status(pending["id"]) == "PENDING_REVIEW"
     assert api.reserved_minutes("E001") == 480, "只有自動核准的那筆有預留"
+
+
+# ---------- DEC-09 AuditLog（真的 SQLite：證明 SqliteAuditLog 有接上） ----------
+
+NOW = FixedClock().now().isoformat()
+
+
+@pytest.mark.parametrize(("action", "status"), [("approve", "APPROVED"), ("reject", "REJECTED")])
+def test_dec_09_review_audited_with_reviewer_as_actor(make_api, action, status):
+    api = make_api()
+    pending = api.submit_pending("E001")
+
+    reviewed = api.review("M001", pending["id"], action, pending["version"])
+
+    assert reviewed.status_code == 200, reviewed.text
+    assert api.audit_rows() == [
+        (NOW, "SYSTEM", "PENDING_REVIEW", pending["id"]),
+        (NOW, "M001", status, pending["id"]),
+    ]
+
+
+def test_dec_09_rejected_review_not_audited(make_api):
+    api = make_api()
+    pending = api.submit_pending("E001")
+    first = api.review("M001", pending["id"], "reject", pending["version"])
+    assert first.status_code == 200
+
+    stale = api.review("H001", pending["id"], "approve", pending["version"])  # 舊 version
+
+    assert stale.status_code == 409
+    assert [row[1:3] for row in api.audit_rows()] == [
+        ("SYSTEM", "PENDING_REVIEW"),
+        ("M001", "REJECTED"),
+    ]
+
+
+def test_dec_09_overlapping_review_409_not_audited(make_api):
+    # 重疊在 approve_and_reserve 交易內才擋下（REV-03）：先寫稽核再預留會留下假的 APPROVED
+    api = make_api()
+    pending = api.submit_pending("E001")
+    api.parser.result = NEXT_WED_FULL_DAY
+    assert api.submit("E001").json()["status"] == "APPROVED"
+
+    response = api.review("M001", pending["id"], "approve", pending["version"])
+
+    assert response.status_code == 409
+    assert [row[1:3] for row in api.audit_rows()] == [
+        ("SYSTEM", "PENDING_REVIEW"),
+        ("SYSTEM", "APPROVED"),
+    ]

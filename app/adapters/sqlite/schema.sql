@@ -46,5 +46,26 @@ BEGIN
     SELECT RAISE(ABORT, 'invalid status transition');
 END;
 
+-- DEC-09：每次決策一筆。只允許 INSERT（DB-15），改或刪一律中止。
+CREATE TABLE audit_log (
+    id         INTEGER PRIMARY KEY,
+    at         TEXT    NOT NULL,
+    actor      TEXT    NOT NULL,
+    action     TEXT    NOT NULL,
+    request_id TEXT
+) STRICT;
+
+CREATE TRIGGER audit_log_no_update
+BEFORE UPDATE ON audit_log
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+CREATE TRIGGER audit_log_no_delete
+BEFORE DELETE ON audit_log
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
 -- 必須和 connection.py 的 SCHEMA_VERSION 一致；不一致時 open_db 會拒絕啟動。
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

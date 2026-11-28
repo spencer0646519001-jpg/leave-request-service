@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from app.adapters.clock import TAIPEI, SystemClock
+from app.adapters.fakes.audit import InMemoryAuditLog
 from app.adapters.fakes.clock import FixedClock
 from app.adapters.fakes.directory import FakeDirectory
 from app.adapters.fakes.repos import InMemoryBalanceRepo, InMemoryRequestRepo
@@ -43,6 +44,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         balances=balances,
         requests=InMemoryRequestRepo(balances),
         clock=_clock(args.now),
+        audit=InMemoryAuditLog(),
     )
     result = service.execute(args.user, args.text, idempotency_key=str(uuid.uuid4()))
     print(LeaveRequestOut.of(result).model_dump_json(indent=2))
