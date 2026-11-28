@@ -581,8 +581,8 @@ M0 骨架（型別、ports、函式簽名）屬於大範圍設計，先由 Spenc
 | EVAL-10 | 結果存 JSON（git sha、模型、時間），可與上次比較並列出退步案例 |
 | EVAL-12 | 輸出 Markdown 摘要供 README 使用 |
 | EVAL-14 | 資料集 sha：`eval/cases/SHA256SUMS` 記錄 `dev.yaml`、`test.yaml` 的 SHA-256（與資料集同一個 commit 更新）。執行前比對，不符 → 拒絕執行（exit 2），不跑任何案例；結果 JSON 記錄兩個檔案的 sha。`--cases-file`（自訂案例檔）只允許 `--layer attribution` |
-| EVAL-15 | 程式碼 sha：`--layer llm` 時工作區必須乾淨（`git status --porcelain` 除 `eval/results/` 以外為空），否則拒絕執行（exit 2）；結果 JSON 的 `git_sha` 才對得到實際執行的程式 |
-| EVAL-16 | hold-out 封存：`--split test --layer llm` 必須加 `--final`，否則拒絕執行（exit 2）；`eval/results/` 已有同一個 `test.yaml` sha 的 final 結果 → 拒絕再跑（同一份 hold-out 只跑一次）。調 prompt 期間只用 dev |
+| EVAL-15 | 程式碼 sha：`--layer llm` 時工作區必須乾淨（`git status --porcelain` 除 `eval/results/` 以外為空；`eval/results/final/` 例外，仍必須乾淨，見 EVAL-16），否則拒絕執行（exit 2）；結果 JSON 的 `git_sha` 才對得到實際執行的程式 |
+| EVAL-16 | hold-out 封存：`--split test --layer llm` 必須加 `--final`，否則拒絕執行（exit 2）；`eval/results/final/` 已有同一個 `test.yaml` sha 的 final 結果 → 拒絕再跑（同一份 hold-out 只跑一次）。final 結果除了 `--out-dir`，另外寫一份到 `eval/results/final/`，這個目錄**要 commit**；檢查一律看這個目錄，不受 `--out-dir` 影響。刪掉已 commit 的 final 結果會讓工作區變髒，被 EVAL-15 擋下（Codex review：避免刪檔或換輸出目錄繞過）。調 prompt 期間只用 dev |
 | EVAL-13 | 每次執行都在全新的暫存 SQLite（schema + §4.3 種子）上跑，跑完檢查資料庫完整性：schema 版本與 3 張表都在、`leave_requests` 剛好 1 筆且原文原樣存入、只有申請人被核准的假別有預留（分鐘數 = computed 時數），其餘餘額與種子相同。任一項失敗計入硬門檻，exit code 非零 |
 | EVAL-08 `[B]` | 延遲 p50 / p95、token 用量 |
 | EVAL-11 `[B]` | `--provider` 切換模型，輸出多模型比較表 |
