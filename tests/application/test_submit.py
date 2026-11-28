@@ -46,7 +46,8 @@ class World:
         self.parser = FakeParser(parsed)
         self.calendar = FakeHolidayCalendar()
         self.directory = FakeDirectory()
-        self.balances = balances or InMemoryBalanceRepo()
+        # balance_store 是真正的資料；DEC-08 可能把 self.balances 換成會拋錯的包裝，斷言不能經過它
+        self.balance_store = self.balances = balances or InMemoryBalanceRepo()
         self.requests = InMemoryRequestRepo(self.balances)
 
     def service(self) -> SubmitLeaveRequest:
@@ -66,7 +67,7 @@ class World:
         return stored
 
     def reserved(self, employee_id: str, leave_type: LeaveType = LeaveType.ANNUAL) -> int:
-        return self.balances.get(employee_id, leave_type).reserved_minutes
+        return self.balance_store.get(employee_id, leave_type).reserved_minutes
 
 
 def test_dec_01_all_pass_approved_and_reserved():
