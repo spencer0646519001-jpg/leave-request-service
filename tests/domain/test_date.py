@@ -192,8 +192,10 @@ def test_date_22_dates_in_text_within_range_pass(text, start, end):
         ("下禮拜五想請特休", "這週五", at(11, 27, 8, 30), at(11, 27, 17, 30)),
         # 「昨天」被抄成「今天」，就不會是 DATE_IN_PAST
         ("昨天發燒請病假", "今天", at(11, 24, 8, 30), at(11, 24, 17, 30)),
+        # 缺起訖時仍要檢查 span 出處，比照 DATE-18（Codex review fbed88f）
+        ("昨天發燒請病假", "今天", None, None),
     ],
-    ids=["range_end_rewritten", "relative_week_rewritten", "yesterday_as_today"],
+    ids=["range_end_rewritten", "relative_week_rewritten", "yesterday_as_today", "null_dates"],
 )
 def test_date_24_span_not_in_text_unverified(text, span, start, end):
     parsed = ParsedRequest(date_span=span, start=start, end=end)

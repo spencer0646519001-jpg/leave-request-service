@@ -89,13 +89,13 @@ def text_date_reasons(
     - span 每一段正規化後都必須是原文的子字串，否則 DATE_UNVERIFIED（M10 外部審閱）。
     - 原文中的日期不在 start～end 的日期範圍內 → DATE_CONFLICT（M7 評估 H03）。
       認得語法、卻不是存在的日期（例 2/30）也算，寧可轉人工。
-    起訖為 null 時不檢查：已有 PARSE_NO_DATE，一定轉人工。
+    起訖為 null 時仍檢查 span 出處（比照 DATE-18），只略過需要日期範圍的原文掃描。
     """
-    if parsed.start is None or parsed.end is None:
-        return ()
     reasons: list[ReasonCode] = []
     if parsed.date_span is not None and not _span_in_text(parsed.date_span, text):
         reasons.append(ReasonCode.DATE_UNVERIFIED)
+    if parsed.start is None or parsed.end is None:
+        return tuple(reasons)
     today = submitted_at.astimezone(TAIPEI).date()
     first = parsed.start.astimezone(TAIPEI).date()
     last = parsed.end.astimezone(TAIPEI).date()
