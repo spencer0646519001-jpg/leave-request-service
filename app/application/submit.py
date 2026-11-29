@@ -17,6 +17,7 @@ from app.domain.errors import CalendarUnavailableError
 from app.domain.models import SYSTEM, AuditEvent, LeaveRequest, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
 from app.domain.rules import check_rules, half_day_mismatch, mentions_other_employee, overlaps
+from app.domain.text_checks import cross_field_findings
 from app.domain.work_calendar import working_minutes
 from app.ports.audit import AuditLog
 from app.ports.clock import Clock
@@ -164,6 +165,7 @@ class SubmitLeaveRequest:
             if employee is not None and parsed.leave_type is not None:
                 balance = self._balances.get(employee_id, parsed.leave_type)
             findings = check_rules(parsed, submitted_at, computed, employee, balance)
+            findings += cross_field_findings(text, parsed, computed)
         except CalendarUnavailableError as exc:
             return _Evaluation(decide([*reasons, exc.reason]), computed, None)
         except Exception:

@@ -641,3 +641,64 @@ def test_dec_12_fail_closed_uses_default_message_without_exception_text():
     (detail,) = reason_details(result.reasons, result.reason_messages)
     assert detail.message.strip()
     assert "secret-stack-detail" not in detail.message
+
+
+# ---------- M11：第二輪外部審閱（日期正確、只改錯其他欄位；FakeParser 注入） ----------
+
+TOMORROW_FULL_DAY = replace(
+    NEXT_WED_FULL_DAY, start=at(11, 25, 8, 30), end=at(11, 25, 17, 30), date_span="明天"
+)
+
+
+def assert_escalated(text: str, parsed: ParsedRequest, expected: ReasonCode) -> None:
+    world = World(parsed)
+
+    result = world.submit("E001", text=text)
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (expected,)
+    assert world.reserved("E001", parsed.leave_type) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed"),
+    [
+        ("明天請病假", TOMORROW_FULL_DAY),  # 1：被改成特休
+        ("明天請事假一天", replace(TOMORROW_FULL_DAY, leave_type=LeaveType.SICK)),  # 2
+    ],
+    ids=["round2_1", "round2_2"],
+)
+def test_rule_15_submit_leave_type_mismatch_escalates(text, parsed):
+    assert_escalated(text, parsed, ReasonCode.LEAVE_TYPE_MISMATCH)
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed"),
+    [
+        ("下週三下午請特休", NEXT_WED_FULL_DAY),  # 3：下午被改成整天
+        ("明天 15:30 到 17:30 請特休", replace(TOMORROW_FULL_DAY, start=at(11, 25, 13))),  # 4
+        ("明天開始請三天特休", TOMORROW_FULL_DAY),  # 6：三天被改成一天
+    ],
+    ids=["round2_3", "round2_4", "round2_6"],
+)
+def test_rule_16_18_submit_time_mismatch_escalates(text, parsed):
+    assert_escalated(text, parsed, ReasonCode.TIME_MISMATCH)
+
+
+def test_rule_19_submit_text_hours_mismatch_escalates():
+    # 5：被改成整天、stated_hours 留 null
+    assert_escalated("明天請特休 2 小時", TOMORROW_FULL_DAY, ReasonCode.HOURS_MISMATCH)
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed", "expected"),
+    [
+        ("下週三 5號 請特休", NEXT_WED_FULL_DAY, ReasonCode.DATE_UNVERIFIED),  # 7
+        ("明天請特休，不對，是下周五", TOMORROW_FULL_DAY, ReasonCode.DATE_CONFLICT),  # 8
+        ("明天交接，月底請特休", TOMORROW_FULL_DAY, ReasonCode.DATE_UNVERIFIED),  # 9
+        ("下個月 5 號請特休，明天先報備", TOMORROW_FULL_DAY, ReasonCode.DATE_UNVERIFIED),  # 10
+    ],
+    ids=["round2_7", "round2_8", "round2_9", "round2_10"],
+)
+def test_date_32_34_submit_unverified_text_escalates(text, parsed, expected):
+    assert_escalated(text, parsed, expected)

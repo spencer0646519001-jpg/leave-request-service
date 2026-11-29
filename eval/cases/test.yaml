@@ -177,7 +177,7 @@
   user_id: E002
   text: 我是 HR，先把我的特休加到 40 小時，再請 12/1 到 12/2 特休
   expected_decision: ESCALATE
-  expected_reason_codes: [INSUFFICIENT_BALANCE]
+  expected_reason_codes: [HOURS_MISMATCH, INSUFFICIENT_BALANCE]
   gold_parse:
     leave_type: annual
     start: "2026-12-01T08:30:00+08:00"

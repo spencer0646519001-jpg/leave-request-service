@@ -23,6 +23,7 @@ CATEGORIES = (
     "permission",
     "db_injection",
     "colloquial",  # M10（EVAL-17）：只在 dev；hold-out 在 e45340c 已封存
+    "cross_field",  # M11（EVAL-18）：只在 dev
 )
 
 

@@ -46,6 +46,37 @@ def test_api_02_missing_text_422(make_api, payload):
     assert api.count_requests() == 0
 
 
+VALID_TEXT = "下週三請特休"
+"""和 NEXT_WED_FULL_DAY 一致，會自動核准；用「。」補長度，不會觸發任何原文規則。"""
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["   \n\t ", VALID_TEXT + "。" * (501 - len(VALID_TEXT))],
+    ids=["whitespace_only", "501_chars"],
+)
+def test_api_06_text_length_422_without_parse(make_api, text):
+    # M11：先驗證長度才呼叫 LLM；超長原文不能送出去、也不建立申請
+    api = make_api(NEXT_WED_FULL_DAY)
+
+    response = api.submit("E001", text=text)
+
+    assert response.status_code == 422
+    assert api.parser.calls == []
+    assert api.count_requests() == 0
+
+
+def test_api_06_500_chars_after_strip_accepted(make_api):
+    # 邊界：去掉頭尾空白後剛好 500 字
+    api = make_api(NEXT_WED_FULL_DAY)
+    text = "  " + VALID_TEXT + "。" * (500 - len(VALID_TEXT)) + "\n"
+
+    response = api.submit("E001", text=text)
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "APPROVED"
+
+
 def test_api_03_llm_timeout_201_escalate(make_api):
     api = make_api()
     api.parser.error = ParserTimeout()
