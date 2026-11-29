@@ -137,8 +137,21 @@ function reasonList(reasons) {
   return el("ul", {}, ...reasons.map((r) => el("li", {}, `${REASON_LABELS[r] ?? r}（${r}）`)));
 }
 
+// 回應回來時身分已經換掉，就丟掉這個回應，避免舊身分的資料蓋掉新身分的畫面
+async function fetchFor(method, path, body, extraHeaders) {
+  const forUser = userId;
+  let res;
+  try {
+    res = await api(method, path, body, extraHeaders);
+  } catch (e) {
+    res = { status: 0, ok: false, data: { message: "網路錯誤，請重新整理" } };
+  }
+  return forUser === userId ? res : null;
+}
+
 async function loadBalances() {
-  const res = await api("GET", `/balances/${encodeURIComponent(userId)}`);
+  const res = await fetchFor("GET", `/balances/${encodeURIComponent(userId)}`);
+  if (res === null) return null;
   const box = $("balances");
   box.replaceChildren();
   if (!res.ok) { box.append(el("span", { class: "error" }, errorText(res))); return null; }
@@ -179,29 +192,34 @@ async function submit() {
     pendingText = text;
   }
   $("submit-msg").textContent = "送出中…";
+  const forUser = userId;
+  let res;
   try {
-    const res = await api("POST", "/leave-requests", { text }, { "Idempotency-Key": pendingKey });
-    pendingKey = null;  // 已收到回應：下一次送出是新的申請
-    pendingText = null;
-    $("submit").textContent = "送出";
-    $("result").replaceChildren();
-    if (!res.ok) {
-      $("submit-msg").textContent = "";
-      $("result").append(el("p", { class: "error" }, errorText(res)));
-      return;
-    }
-    $("submit-msg").textContent = "";
-    const balances = await loadBalances();
-    $("result").append(resultCard(res.data, balances));
-    if (role !== "EMPLOYEE") loadQueue();
+    res = await api("POST", "/leave-requests", { text }, { "Idempotency-Key": pendingKey });
   } catch (e) {
-    // 網路錯誤：保留 key，重送時沿用，伺服器不會建立第二筆
+    // 只有 POST 本身的網路錯誤才重送：保留 key，伺服器不會建立第二筆
     $("submit-msg").textContent = "網路錯誤，請按「重送」（沿用同一筆申請）";
     $("submit").textContent = "重送";
+    return;
   } finally {
     submitting = false;
     $("submit").disabled = false;
   }
+  if (forUser !== userId) return;  // 送出期間換了身分：switchIdentity 已清掉 key 與畫面
+  pendingKey = null;  // 已收到回應：下一次送出是新的申請
+  pendingText = null;
+  $("submit").textContent = "送出";
+  $("submit-msg").textContent = "";
+  $("result").replaceChildren();
+  if (!res.ok) {
+    $("result").append(el("p", { class: "error" }, errorText(res)));
+    return;
+  }
+  // 申請已建立；之後畫面更新失敗只顯示錯誤，不會提示重送
+  const balances = await loadBalances();
+  if (forUser !== userId) return;
+  $("result").append(resultCard(res.data, balances));
+  if (role === "MANAGER" || role === "HR") loadQueue();
 }
 
 async function review(req, action, buttons, msg) {
@@ -246,7 +264,8 @@ function queueItem(req) {
 
 async function loadQueue() {
   const box = $("queue");
-  const res = await api("GET", "/leave-requests?status=PENDING_REVIEW");
+  const res = await fetchFor("GET", "/leave-requests?status=PENDING_REVIEW");
+  if (res === null) return;
   box.replaceChildren();
   if (!res.ok) { box.append(el("p", { class: "error" }, errorText(res))); return; }
   if (!res.data.length) { box.append(el("p", { class: "muted" }, "沒有待審的申請")); return; }
@@ -263,7 +282,8 @@ async function switchIdentity() {
   $("result").replaceChildren();
   $("queue").replaceChildren();
   $("queue-section").hidden = true;
-  const res = await api("GET", "/me");
+  const res = await fetchFor("GET", "/me");
+  if (res === null) return;
   if (!res.ok) { $("role").textContent = errorText(res); return; }
   role = res.data.role;
   $("role").textContent = `角色：${role}`;
