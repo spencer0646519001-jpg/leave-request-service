@@ -48,7 +48,8 @@ def codes(
         ("明天請病假", ANNUAL, {ReasonCode.LEAVE_TYPE_MISMATCH}),  # 外部審閱 #1
         ("明天請事假一天", SICK, {ReasonCode.LEAVE_TYPE_MISMATCH}),  # 外部審閱 #2
         ("明天請病假，不是事假", SICK, {ReasonCode.LEAVE_TYPE_MISMATCH}),  # 兩種都寫
-        ("明天請特休", None, {ReasonCode.LEAVE_TYPE_MISMATCH}),  # 原文有假別，LLM 沒給
+        # LLM 沒給假別：已有 PARSE_NO_TYPE，不重複報（Spencer 決定，DEC-05 衝突）
+        ("明天請特休", None, set()),
         ("明天請特休", ANNUAL, set()),
         ("明天請年假", ANNUAL, set()),  # 年假 = 特休
         ("明天發燒想請假", SICK, set()),  # 原文沒有假別關鍵字 → 不檢查
