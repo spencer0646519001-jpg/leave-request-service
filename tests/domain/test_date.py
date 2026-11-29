@@ -205,10 +205,13 @@ def test_date_24_span_not_in_text_unverified(text, span, start, end):
     ("text", "span", "start", "end"),
     [
         ("12/1到12/3請特休", "12/1 到 12/3", at(12, 1, 8, 30), at(12, 3, 17, 30)),  # 空白不同
+        ("12/1\t到\n12/3請特休", "12/1 到 12/3", at(12, 1, 8, 30), at(12, 3, 17, 30)),  # tab／換行
+        # 逐段比對：整段 span 當子字串比的實作會誤殺（Codex review 41614c1）
+        ("12/1至12/3請特休", "12/1 到 12/3", at(12, 1, 8, 30), at(12, 3, 17, 30)),
         ("１２／４請事假", "12/4", at(12, 4, 8, 30), at(12, 4, 17, 30)),  # 原文全形
         ("１２／４請事假", "１２／４", at(12, 4, 8, 30), at(12, 4, 17, 30)),  # span 照抄全形
     ],
-    ids=["spacing", "fullwidth_text", "fullwidth_span"],
+    ids=["spacing", "tab_newline", "different_separator", "fullwidth_text", "fullwidth_span"],
 )
 def test_date_25_normalized_span_in_text_passes(text, span, start, end):
     parsed = ParsedRequest(date_span=span, start=start, end=end)

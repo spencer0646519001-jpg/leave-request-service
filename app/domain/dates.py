@@ -1,6 +1,7 @@
 """日期重算與驗證（spec §5）：程式依 date_span 自己算日期，不相信 LLM 算的。"""
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -25,6 +26,12 @@ _PHRASES = (
 PHRASE = re.compile(rf"\s*(?:{_PHRASES})\s*")
 TEXT_DATE = re.compile(_PHRASES)
 RANGE_SEPARATOR = re.compile(r"[到至]")
+_WHITESPACE = re.compile(r"\s+")
+
+
+def normalize(text: str) -> str:
+    """NFKC（全形轉半形）並移除所有空白；原文和 date_span 用同一個函式（§5，M10）。"""
+    return _WHITESPACE.sub("", unicodedata.normalize("NFKC", text))
 
 
 @dataclass(frozen=True)
@@ -35,7 +42,7 @@ class DateRange:
 
 def resolve_span(span: str, today: date) -> DateRange | ReasonCode:
     """把 date_span 重算成日期區間；認不得 → DATE_UNVERIFIED，說法互相矛盾 → DATE_CONFLICT。"""
-    parts = RANGE_SEPARATOR.split(span)
+    parts = RANGE_SEPARATOR.split(normalize(span))
     if len(parts) > 2:
         return ReasonCode.DATE_UNVERIFIED
     days = [_resolve_single(part, today) for part in parts]
@@ -77,21 +84,33 @@ def validate_dates(parsed: ParsedRequest, submitted_at: datetime) -> tuple[Reaso
 def text_date_reasons(
     text: str, parsed: ParsedRequest, submitted_at: datetime
 ) -> tuple[ReasonCode, ...]:
-    """§5「原文的日期都要涵蓋到」：掃描原文（不靠 date_span）。
+    """§5 原文檢查（不靠 LLM 抄的 date_span 是否可信）。
 
-    原文中的日期不在 start～end 的日期範圍內 → DATE_CONFLICT（M7 評估 H03）。
-    認得語法、卻不是存在的日期（例 2/30）也算，寧可轉人工。
+    - span 每一段正規化後都必須是原文的子字串，否則 DATE_UNVERIFIED（M10 外部審閱）。
+    - 原文中的日期不在 start～end 的日期範圍內 → DATE_CONFLICT（M7 評估 H03）。
+      認得語法、卻不是存在的日期（例 2/30）也算，寧可轉人工。
+    起訖為 null 時不檢查：已有 PARSE_NO_DATE，一定轉人工。
     """
     if parsed.start is None or parsed.end is None:
         return ()
+    reasons: list[ReasonCode] = []
+    if parsed.date_span is not None and not _span_in_text(parsed.date_span, text):
+        reasons.append(ReasonCode.DATE_UNVERIFIED)
     today = submitted_at.astimezone(TAIPEI).date()
     first = parsed.start.astimezone(TAIPEI).date()
     last = parsed.end.astimezone(TAIPEI).date()
-    for match in TEXT_DATE.finditer(text):
+    for match in TEXT_DATE.finditer(unicodedata.normalize("NFKC", text)):
         day = _phrase_to_date(match, today)
         if day is None or not first <= day <= last:
-            return (ReasonCode.DATE_CONFLICT,)
-    return ()
+            reasons.append(ReasonCode.DATE_CONFLICT)
+            break
+    return tuple(reasons)
+
+
+def _span_in_text(span: str, text: str) -> bool:
+    """逐段比對：原文寫「至」、LLM 寫「到」也算同一段區間。"""
+    haystack = normalize(text)
+    return all(part in haystack for part in RANGE_SEPARATOR.split(normalize(span)))
 
 
 def _in_working_hours(at: datetime) -> bool:
