@@ -569,6 +569,19 @@ def test_dec_09_duplicate_key_race_loser_not_audited():
     assert world.audit.events == []
 
 
+def test_rule_14_half_day_shortened_by_llm_escalates_without_reservation():
+    # M10 評估 C10（gpt-4o）：「下午半天 4 小時」被解析成 13:00→17:00，起訖與時數一致而核准 4h
+    world = World(
+        replace(NEXT_WED_FULL_DAY, start=at(12, 2, 13), end=at(12, 2, 17), stated_hours=4)
+    )
+
+    result = world.submit("E001", text="下週三下午請半天特休 4 小時")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.HALF_DAY_MISMATCH,)
+    assert world.reserved("E001") == 0
+
+
 # ---------- M10：理由文字（spec §4.4） ----------
 
 # 12/2 整天 8h + 12/3 08:30–13:30 4h = 12h；E003 特休只有 8h
