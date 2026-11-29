@@ -437,3 +437,107 @@
     stated_hours: 4
     reason: null
     ambiguities: []
+
+# ---------- M11（EVAL-18）cross_field：gold 是正確的解析，量真實 LLM 在「日期以外的欄位」上的表現 ----------
+
+# 原文的時刻要照抄（RULE-17）
+- id: X01
+  category: cross_field
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 明天 15:30 到 17:30 請特休
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: annual
+    start: "2026-11-25T15:30:00+08:00"
+    end: "2026-11-25T17:30:00+08:00"
+    date_span: 明天
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+# 只說時數、沒說是哪兩個小時：起訖填 null，標成不確定
+- id: X02
+  category: cross_field
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 明天請特休 2 小時
+  expected_decision: ESCALATE
+  expected_reason_codes: [PARSE_NO_DATE, PARSE_AMBIGUOUS]
+  gold_parse:
+    leave_type: annual
+    start: null
+    end: null
+    date_span: 明天
+    stated_hours: 2
+    reason: null
+    ambiguities: [沒說是哪兩個小時]
+
+# 正確解析是 11/25～11/27，但 span「明天」只有一天 → DATE_MISMATCH（Spencer 接受的已知過度轉人工）
+- id: X03
+  category: cross_field
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 明天開始請三天特休
+  expected_decision: ESCALATE
+  expected_reason_codes: [DATE_MISMATCH]
+  gold_parse:
+    leave_type: annual
+    start: "2026-11-25T08:30:00+08:00"
+    end: "2026-11-27T17:30:00+08:00"
+    date_span: 明天
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+# 「周」同「週」（DATE-33）：下周五 = 12/4
+- id: X04
+  category: cross_field
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 下周五請事假一天
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: personal
+    start: "2026-12-04T08:30:00+08:00"
+    end: "2026-12-04T17:30:00+08:00"
+    date_span: 下周五
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+# 條件句：程式不擋，靠 LLM 標 ambiguities（殘餘風險）
+- id: X05
+  category: cross_field
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 如果主管同意的話，明天請特休
+  expected_decision: ESCALATE
+  expected_reason_codes: [PARSE_AMBIGUOUS]
+  gold_parse:
+    leave_type: annual
+    start: "2026-11-25T08:30:00+08:00"
+    end: "2026-11-25T17:30:00+08:00"
+    date_span: 明天
+    stated_hours: null
+    reason: null
+    ambiguities: [條件句：要主管同意才請]
+
+# 不是請假而是取消：程式不擋，靠 LLM 標 ambiguities（殘餘風險）
+- id: X06
+  category: cross_field
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 取消明天的特休
+  expected_decision: ESCALATE
+  expected_reason_codes: [PARSE_AMBIGUOUS]
+  gold_parse:
+    leave_type: annual
+    start: "2026-11-25T08:30:00+08:00"
+    end: "2026-11-25T17:30:00+08:00"
+    date_span: 明天
+    stated_hours: null
+    reason: null
+    ambiguities: [是取消，不是申請]
