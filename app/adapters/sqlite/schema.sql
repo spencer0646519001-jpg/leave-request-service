@@ -28,6 +28,9 @@ CREATE TABLE leave_requests (
     status           TEXT    NOT NULL
                      CHECK (status IN ('APPROVED', 'REJECTED', 'PENDING_REVIEW')),
     reasons_json     TEXT    NOT NULL DEFAULT '[]',
+    -- M10：決策當下的動態理由文字 {code: message}；沒有的 code 用預設說明（§4.4）
+    reason_messages_json TEXT NOT NULL DEFAULT '{}'
+                     CHECK (json_valid(reason_messages_json)),
     decided_by       TEXT    NOT NULL,
     idempotency_key  TEXT,
     version          INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
@@ -68,4 +71,4 @@ BEGIN
 END;
 
 -- 必須和 connection.py 的 SCHEMA_VERSION 一致；不一致時 open_db 會拒絕啟動。
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;

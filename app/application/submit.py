@@ -167,11 +167,19 @@ class SubmitLeaveRequest:
         except Exception:
             return _Evaluation(decide([*reasons, ReasonCode.INTERNAL_ERROR]), computed, None)
 
-        decision = decide([*reasons, *(f.code for f in findings)])
+        decision = decide(
+            [*reasons, *(f.code for f in findings)],
+            {f.code: f.message for f in findings if f.message},
+        )
         return _Evaluation(decision, computed, None if balance is None else balance.version)
 
     def _record(self, draft: LeaveRequest, decision: Decision) -> LeaveRequest:
-        request = replace(draft, status=_STATUS[decision.outcome], reasons=decision.reasons)
+        request = replace(
+            draft,
+            status=_STATUS[decision.outcome],
+            reasons=decision.reasons,
+            reason_messages=decision.messages,
+        )
         self._requests.add(request)
         return self._audited(request)
 

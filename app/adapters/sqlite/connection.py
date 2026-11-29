@@ -13,7 +13,8 @@ from pathlib import Path
 
 from app.domain.models import Balance, Employee
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+"""2：加入 audit_log（DEC-09）。3：加入 leave_requests.reason_messages_json（M10）。"""
 """必須和 schema.sql 最後的 PRAGMA user_version 一致。"""
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
