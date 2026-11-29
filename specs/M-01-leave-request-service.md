@@ -819,6 +819,8 @@ README 章節：
 
 **文件收尾**：README 的分工段改成精確的說法（日期、假別、時段、時刻、天數由程式和原文交叉比對；條件句等語意判斷仍依賴 LLM 的 `ambiguities`，列為殘餘風險）；「評估怎麼改進了系統」新增 M11 一列；更新測試條數與開發時間。README 太長，內容盡量保留，篇幅較長的章節（例「交付 2」）拆到 `docs/`，README 只留摘要和連結（Spencer 要求）。CLAUDE.md 和 AGENTS.md 的 push 規則統一，以 CLAUDE.md 為準（Spencer 決定）。
 
+**評估結果（2026-11-29，gpt-4o dev ×3）**：修正前（commit `7e836fd`）一致率 83/96，不安全核准 9 次（X02、X05、X06 各 3 次）；修正後（commit `3eacf83`）93/96，不安全核准 0，過度轉人工 3 次（N02、C01 各 1 次 LLM 把 span 抄成「下週三下午」；C03 1 次算成週六），接受、不再調 prompt（Spencer：規則與 prompt 只抓 LLM 實際會犯的錯，不鑽牛角尖）。
+
 **test.yaml 的例外**：M11 原則上不動 `test.yaml`，唯一例外是 P02 的 `expected_reason_codes` 加上 `HOURS_MISMATCH`（RULE-19 的連帶結果，理由見 §5），和 RULE-19 放在同一個 commit，`SHA256SUMS` 一起更新。
 
 ---
