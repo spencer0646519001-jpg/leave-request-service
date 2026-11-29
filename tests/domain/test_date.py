@@ -306,8 +306,18 @@ def test_date_28_detect_only_phrases_unverified(phrase):
         ("明天下午半天", full_day("明天", 11, 25)),
         # 新語法裡的「禮拜五」不能再被當成不帶前綴的星期
         ("下禮拜五請特休", full_day("下禮拜五", 12, 4)),
+        # 只有年月、沒有日，不是帶年份的日期（Codex review 59ffb67）
+        ("明天請事假，處理 2026/1 專案", full_day("明天", 11, 25)),
     ],
-    ids=["hours", "decimal_hours", "weekend", "weekly_off", "half_day", "prefixed_weekday"],
+    ids=[
+        "hours",
+        "decimal_hours",
+        "weekend",
+        "weekly_off",
+        "half_day",
+        "prefixed_weekday",
+        "year_month_only",
+    ],
 )
 def test_date_29_non_dates_not_flagged(text, parsed):
     assert text_date_reasons(text, parsed, SUBMITTED_1124) == ()
