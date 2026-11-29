@@ -262,3 +262,42 @@ def test_rule_10_overlap_is_time_interval_intersection(new, old, expected):
     from app.domain.rules import overlaps
 
     assert overlaps(*new, [_approved(*old)]) is expected
+
+
+# ---------- RULE-14：原文寫上午／下午半天（§5，M10 評估 C10） ----------
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end", "expected"),
+    [
+        # C10（gpt-4o）：把結束時間改成 17:00 配合「4 小時」，起訖與時數一致而被核准
+        ("下週三下午請半天特休 4 小時", at(12, 2, 13), at(12, 2, 17), True),
+        ("下週三下午半天", at(12, 2, 8, 30), at(12, 2, 17, 30), True),  # 半天卻給整天
+        ("下週三上午半天", at(12, 2, 9), at(12, 2, 12), True),
+        ("下週三上午半天、下午半天", at(12, 2, 8, 30), at(12, 2, 17, 30), True),  # 兩種都寫
+        # 兩種共用一個「半天」：從「上午」吃到「半天」的 regex 只會抓到上午（Codex review 4d44d51）
+        ("下週三上午或下午半天", at(12, 2, 8, 30), at(12, 2, 12), True),
+        ("下週三下午 半天", at(12, 2, 13), at(12, 2, 17), True),  # 中間有空白
+        # 跨日：只比時刻不比日期的實作會放行（Codex review e4bdf83）
+        ("12/2 到 12/3，最後一天下午半天", at(12, 2, 13), at(12, 3, 17, 30), True),
+        ("下週三下午半天", at(12, 2, 13), at(12, 2, 17, 30), False),  # 邊界：剛好下午半天
+        ("下週三上午半天", at(12, 2, 8, 30), at(12, 2, 12), False),  # 邊界：剛好上午半天
+        ("下週三請半天", at(12, 2, 13), at(12, 2, 17), False),  # 沒說上下午 → 交給 ambiguities
+    ],
+    ids=[
+        "c10_shortened",
+        "full_day_for_half",
+        "morning_shifted",
+        "both_halves",
+        "shared_half",
+        "spaced",
+        "multi_day",
+        "exact_afternoon",
+        "exact_morning",
+        "unqualified_half",
+    ],
+)
+def test_rule_14_half_day_must_match_period(text, start, end, expected):
+    from app.domain.rules import half_day_mismatch
+
+    assert half_day_mismatch(text, start, end) is expected

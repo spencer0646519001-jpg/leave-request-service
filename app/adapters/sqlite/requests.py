@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -37,7 +38,7 @@ class SqliteRequestRepo:
         with closing(self._connect(self._path)) as conn:
             row = conn.execute(
                 "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
-                " status, reasons_json, decided_by, idempotency_key, version"
+                " status, reasons_json, reason_messages_json, decided_by, idempotency_key, version"
                 " FROM leave_requests WHERE id = ?",
                 (request_id,),
             ).fetchone()
@@ -47,7 +48,7 @@ class SqliteRequestRepo:
         with closing(self._connect(self._path)) as conn:
             row = conn.execute(
                 "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
-                " status, reasons_json, decided_by, idempotency_key, version"
+                " status, reasons_json, reason_messages_json, decided_by, idempotency_key, version"
                 " FROM leave_requests WHERE employee_id = ? AND idempotency_key = ?",
                 (employee_id, key),
             ).fetchone()
@@ -58,13 +59,14 @@ class SqliteRequestRepo:
             cursor = conn.execute(
                 "UPDATE leave_requests"
                 " SET parsed_json = ?, computed_minutes = ?, status = ?, reasons_json = ?,"
-                " decided_by = ?, version = version + 1"
+                " reason_messages_json = ?, decided_by = ?, version = version + 1"
                 " WHERE id = ? AND version = ?",
                 (
                     _dump_parsed(request.parsed),
                     request.computed_minutes,
                     request.status.value,
                     _dump_reasons(request.reasons),
+                    _dump_messages(request.reason_messages),
                     request.decided_by,
                     request.id,
                     expected_version,
@@ -102,13 +104,14 @@ class SqliteRequestRepo:
                 approved = conn.execute(
                     "UPDATE leave_requests"
                     " SET parsed_json = ?, computed_minutes = ?, status = ?, reasons_json = ?,"
-                    " decided_by = ?, version = version + 1"
+                    " reason_messages_json = ?, decided_by = ?, version = version + 1"
                     " WHERE id = ? AND version = ? AND status = 'PENDING_REVIEW'",
                     (
                         _dump_parsed(request.parsed),
                         request.computed_minutes,
                         request.status.value,
                         _dump_reasons(request.reasons),
+                        _dump_messages(request.reason_messages),
                         request.decided_by,
                         request.id,
                         expected_request_version,
@@ -127,7 +130,7 @@ class SqliteRequestRepo:
         with closing(self._connect(self._path)) as conn:
             rows = conn.execute(
                 "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
-                " status, reasons_json, decided_by, idempotency_key, version"
+                " status, reasons_json, reason_messages_json, decided_by, idempotency_key, version"
                 " FROM leave_requests WHERE status = 'PENDING_REVIEW'"
             ).fetchall()
         # submitted_at 可能帶不同時區，用 datetime 排序，不用字串排序
@@ -149,7 +152,7 @@ def _is_pending_at(conn: sqlite3.Connection, request_id: str, version: int) -> b
 def _approved_of(conn: sqlite3.Connection, employee_id: str) -> list[LeaveRequest]:
     rows = conn.execute(
         "SELECT id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
-        " status, reasons_json, decided_by, idempotency_key, version"
+        " status, reasons_json, reason_messages_json, decided_by, idempotency_key, version"
         " FROM leave_requests WHERE employee_id = ? AND status = 'APPROVED'",
         (employee_id,),
     ).fetchall()
@@ -169,8 +172,8 @@ def _insert(conn: sqlite3.Connection, request: LeaveRequest) -> None:
     conn.execute(
         "INSERT INTO leave_requests"
         " (id, employee_id, submitted_at, text, parsed_json, computed_minutes,"
-        " status, reasons_json, decided_by, idempotency_key, version)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " status, reasons_json, reason_messages_json, decided_by, idempotency_key, version)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             request.id,
             request.employee_id,
@@ -180,6 +183,7 @@ def _insert(conn: sqlite3.Connection, request: LeaveRequest) -> None:
             request.computed_minutes,
             request.status.value,
             _dump_reasons(request.reasons),
+            _dump_messages(request.reason_messages),
             request.decided_by,
             request.idempotency_key,
             request.version,
@@ -202,11 +206,21 @@ def _to_request(row: sqlite3.Row) -> LeaveRequest:
         decided_by=row["decided_by"],
         idempotency_key=row["idempotency_key"],
         version=row["version"],
+        reason_messages={
+            ReasonCode(code): message
+            for code, message in json.loads(row["reason_messages_json"]).items()
+        },
     )
 
 
 def _dump_reasons(reasons: tuple[ReasonCode, ...]) -> str:
     return json.dumps([code.value for code in reasons])
+
+
+def _dump_messages(messages: Mapping[ReasonCode, str]) -> str:
+    return json.dumps(
+        {code.value: message for code, message in messages.items()}, ensure_ascii=False
+    )
 
 
 def _dump_parsed(parsed: ParsedRequest | None) -> str | None:

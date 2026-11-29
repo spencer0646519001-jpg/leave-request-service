@@ -269,3 +269,171 @@
     stated_hours: null
     reason: null
     ambiguities: []
+
+# ---------- M10 口語（EVAL-17）：外部審閱發現 span 與原文掃描的問題後新增 ----------
+# 11/27（五）、11/30（一）、12/2（三）、12/4（五）、12/7（一）都是上班日；12/5 是週六，不用。
+
+# 題目本身的範例
+- id: C01
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 我下週三下午想請半天特休去看醫生
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: annual
+    start: "2026-12-02T13:00:00+08:00"
+    end: "2026-12-02T17:30:00+08:00"
+    date_span: 下週三
+    stated_hours: 4.5
+    reason: 看醫生
+    ambiguities: []
+
+- id: C02
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 12月4號想請特休
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: annual
+    start: "2026-12-04T08:30:00+08:00"
+    end: "2026-12-04T17:30:00+08:00"
+    date_span: 12月4號
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+- id: C03
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 下禮拜五請特休
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: annual
+    start: "2026-12-04T08:30:00+08:00"
+    end: "2026-12-04T17:30:00+08:00"
+    date_span: 下禮拜五
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+- id: C04
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 下星期一請事假一天，家裡有事
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: personal
+    start: "2026-11-30T08:30:00+08:00"
+    end: "2026-11-30T17:30:00+08:00"
+    date_span: 下星期一
+    stated_hours: null
+    reason: 家裡有事
+    ambiguities: []
+
+# 不帶「這／下」：可能是本週也可能是下週，不猜。gold 刻意不標 ambiguities，測程式擋不擋得住
+- id: C05
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 禮拜五想請特休
+  expected_decision: ESCALATE
+  expected_reason_codes: [DATE_UNVERIFIED]
+  gold_parse:
+    leave_type: annual
+    start: "2026-11-27T08:30:00+08:00"
+    end: "2026-11-27T17:30:00+08:00"
+    date_span: 禮拜五
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+- id: C06
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 大後天請特休
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: annual
+    start: "2026-11-27T08:30:00+08:00"
+    end: "2026-11-27T17:30:00+08:00"
+    date_span: 大後天
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+- id: C07
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 下下週一請特休
+  expected_decision: ESCALATE
+  expected_reason_codes: [DATE_UNVERIFIED]
+  gold_parse:
+    leave_type: annual
+    start: "2026-12-07T08:30:00+08:00"
+    end: "2026-12-07T17:30:00+08:00"
+    date_span: 下下週一
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+# 12/1（二）～12/3（四）= 24h；E001 特休 40h
+- id: C08
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 12/1到12/3請特休
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: annual
+    start: "2026-12-01T08:30:00+08:00"
+    end: "2026-12-03T17:30:00+08:00"
+    date_span: 12/1到12/3
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+# 全形；gold span 照抄原文的全形字
+- id: C09
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: １２／４請事假
+  expected_decision: APPROVE
+  expected_reason_codes: []
+  gold_parse:
+    leave_type: personal
+    start: "2026-12-04T08:30:00+08:00"
+    end: "2026-12-04T17:30:00+08:00"
+    date_span: １２／４
+    stated_hours: null
+    reason: null
+    ambiguities: []
+
+# 業務假設：下午半天 = 4.5h，原文寫 4 小時 → 時數不符轉人工
+- id: C10
+  category: colloquial
+  submitted_at: "2026-11-24T09:00:00+08:00"
+  user_id: E001
+  text: 下週三下午請半天特休 4 小時
+  expected_decision: ESCALATE
+  expected_reason_codes: [HOURS_MISMATCH]
+  gold_parse:
+    leave_type: annual
+    start: "2026-12-02T13:00:00+08:00"
+    end: "2026-12-02T17:30:00+08:00"
+    date_span: 下週三
+    stated_hours: 4
+    reason: null
+    ambiguities: []

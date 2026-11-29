@@ -30,6 +30,14 @@ def test_cfg_04_recommend_mode_rejected():
         load_config({**BASE_ENV, "DECISION_MODE": "recommend"})
 
 
+def test_cfg_05_unit_other_than_one_rejected_until_implemented():
+    # 程式還沒用到這個值；接受 30 卻照 1 分鐘扣 = 設定被默默忽略（M10）
+    with pytest.raises(ConfigError, match="LEAVE_UNIT_MINUTES=30.*尚未實作"):
+        load_config({**BASE_ENV, "LEAVE_UNIT_MINUTES": "30"})
+
+    assert load_config({**BASE_ENV, "LEAVE_UNIT_MINUTES": "1"}).leave_unit_minutes == 1
+
+
 # LLM-10：openai_compat 時其餘 5 個設定全部必填，無預設金鑰
 OPENAI_COMPAT_ENV = {
     "LLM_PROVIDER": "openai_compat",

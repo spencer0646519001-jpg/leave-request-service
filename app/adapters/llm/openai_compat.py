@@ -39,6 +39,7 @@ timezone 為時區，weekday 為送出當天是星期幾。請把原文解析成
 - leave_type："annual"（特休）、"sick"（病假）、"personal"（事假）或 null
 - start、end：ISO 8601 datetime，帶 +08:00（Asia/Taipei），或 null。以 submitted_at 為基準推算日期
 - date_span：只照抄原文中「指出日期」的詞，例如「明天」「下週三」「12/1 到 12/8」；\
+逐字照抄，不要改寫格式（例：原文「12月4號」就填「12月4號」，不要寫成「12/4」）；\
 不要包含假別、時數、時刻、上午／下午或其他字。原文沒有日期時填 null
 - stated_hours：原文明確說出的時數（數字），或 null。「上午半天」為 3.5、「下午半天」為 4.5；\
 未指明上下午的「半天」填 null，並在 ambiguities 記一筆

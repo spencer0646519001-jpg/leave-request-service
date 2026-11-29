@@ -61,7 +61,6 @@
   .chip { font-size: .8rem; padding: .1rem .55rem; border-radius: 6px; background: #fff; border: 1px solid var(--line); }
   .chip code { background: none; padding: 0; color: var(--muted); }
   .text { white-space: pre-wrap; background: #fff; border: 1px solid var(--line); padding: .5rem .7rem; border-radius: 8px; margin: .3rem 0 .5rem; }
-  .shortfall { color: var(--bad); font-weight: 600; }
   .error { color: var(--bad); }
   .ok { color: var(--ok); font-weight: 600; }
   .muted { color: var(--muted); font-size: .9rem; }
@@ -111,29 +110,6 @@
 
 const LEAVE_TYPES = { annual: "特休", sick: "病假", personal: "事假" };
 const STATUS_LABELS = { APPROVED: "核准", REJECTED: "駁回", PENDING_REVIEW: "轉人工（主管審核）" };
-const REASON_LABELS = {
-  PARSE_NO_DATE: "沒有寫日期",
-  PARSE_NO_TYPE: "沒有寫假別",
-  PARSE_AMBIGUOUS: "內容不明確",
-  DATE_UNVERIFIED: "日期說法無法驗證",
-  DATE_MISMATCH: "日期與重算結果不符",
-  DATE_CONFLICT: "日期互相矛盾",
-  DATE_IN_PAST: "日期已經過去",
-  INVALID_RANGE: "結束時間不晚於開始時間",
-  OUTSIDE_WORKING_HOURS: "起訖不在上班時段",
-  CALENDAR_UNAVAILABLE: "辦公日曆沒有這段日期",
-  HOURS_MISMATCH: "時數與起訖不符",
-  ZERO_HOURS: "區間內沒有上班時數",
-  INSUFFICIENT_BALANCE: "可用餘額不足",
-  OVERLAPPING_REQUEST: "與已核准的申請時段重疊",
-  CONCURRENT_UPDATE: "餘額同時被更新",
-  UNKNOWN_EMPLOYEE: "員工不在名錄",
-  OTHER_EMPLOYEE_MENTIONED: "原文提到其他員工",
-  ANNUAL_NOTICE_VIOLATION: "特休需提前 1 天申請",
-  LLM_TIMEOUT: "解析逾時",
-  LLM_BAD_OUTPUT: "解析結果不合法",
-  INTERNAL_ERROR: "系統錯誤",
-};
 
 const $ = (id) => document.getElementById(id);
 
@@ -177,12 +153,11 @@ function fmtTime(iso) {
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
-const round2 = (n) => Math.round(n * 100) / 100;
-
-function reasonList(reasons) {
-  if (!reasons.length) return el("span", { class: "muted" }, "無");
+// 理由文字由 API 提供（reason_details），數字是決策當下的值，前端不重算
+function reasonList(details) {
+  if (!details.length) return el("span", { class: "muted" }, "無");
   return el("div", { class: "chips" },
-    ...reasons.map((r) => el("span", { class: "chip" }, `${REASON_LABELS[r] ?? r} `, el("code", {}, r))));
+    ...details.map((d) => el("span", { class: "chip" }, `${d.message} `, el("code", {}, d.code))));
 }
 
 function badge(status) {
@@ -233,14 +208,10 @@ function resultCard(req, balances) {
   ];
   const b = balances && req.leave_type ? balances[req.leave_type] : null;
   if (b) pairs.push([`${LEAVE_TYPES[req.leave_type]}可用`, `${b.available_hours} 小時`]);
-  pairs.push(["理由", reasonList(req.reasons)]);
+  pairs.push(["理由", reasonList(req.reason_details)]);
   const card = el("div", { class: `card ${req.status}` },
     el("div", { class: "card-head" }, badge(req.status), el("span", { class: "muted" }, req.status)),
     facts(pairs));
-  // API 只回 reason code；轉人工不預留，所以差額 = 申請時數 − 目前可用
-  if (b && req.reasons.includes("INSUFFICIENT_BALANCE") && req.hours != null) {
-    card.append(el("div", { class: "shortfall" }, `可用餘額不足，差 ${round2(req.hours - b.available_hours)} 小時`));
-  }
   return card;
 }
 
@@ -325,7 +296,7 @@ function queueItem(req) {
       ["起訖", span(req)],
       ["時數", req.hours == null ? "—" : `${req.hours} 小時`],
       ["原因", req.reason ?? "—"],
-      ["轉人工理由", reasonList(req.reasons)],
+      ["轉人工理由", reasonList(req.reason_details)],
     ]),
     el("div", { class: "row" }, approve, reject, msg));
 }

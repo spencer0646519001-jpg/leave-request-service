@@ -131,4 +131,7 @@ def _leave_unit_minutes(raw: str | None) -> int:
         minutes = 0
     if minutes <= 0:
         raise ConfigError(f"LEAVE_UNIT_MINUTES 必須是正整數，目前是 {raw!r}")
+    if minutes != 1:
+        # CFG-05：程式還沒用到這個值；接受設定卻照 1 分鐘扣 = 設定被默默忽略
+        raise ConfigError(f"LEAVE_UNIT_MINUTES={minutes} 尚未實作，請設成 1 或不設定")
     return minutes

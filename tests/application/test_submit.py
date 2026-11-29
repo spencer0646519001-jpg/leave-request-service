@@ -1,4 +1,4 @@
-"""DEC-01～09、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
+"""DEC-01～12、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
 
 import threading
 from contextlib import closing
@@ -55,6 +55,7 @@ class World:
 
     def __init__(self, parsed: ParsedRequest, balances: InMemoryBalanceRepo | None = None):
         self.parser = FakeParser(parsed)
+        self.default_text = f"{parsed.date_span}請特休"  # M10：span 必須出自原文
         self.calendar = FakeHolidayCalendar()
         self.directory = FakeDirectory()
         # balance_store 是真正的資料；DEC-08 可能把 self.balances 換成會拋錯的包裝，斷言不能經過它
@@ -73,7 +74,8 @@ class World:
             audit=self.audit,
         )
 
-    def submit(self, employee_id: str, text: str = "請假原文") -> LeaveRequest:
+    def submit(self, employee_id: str, text: str | None = None) -> LeaveRequest:
+        text = self.default_text if text is None else text
         result = self.service().execute(employee_id, text, idempotency_key="key-1")
         stored = self.requests.get(result.id)
         assert stored == result, "回傳的結果必須就是存進資料庫的那一筆"
@@ -249,7 +251,7 @@ def test_llm_06_submit_passes_aware_submitted_at_to_parser():
     # 只傳日期或 naive 時間，真的 parser 無法把 submitted_at 與時區放進 payload
     world = World(NEXT_WED_FULL_DAY)
 
-    world.submit("E001")
+    world.submit("E001", text="請假原文")
 
     (text, submitted_at), *_ = world.parser.calls
     assert text == "請假原文"
@@ -505,7 +507,7 @@ def test_dec_09_decision_write_failure_not_audited():
     world.requests = Exploding(world.requests, "add")
 
     with pytest.raises(RuntimeError, match="injected failure in add"):
-        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+        world.service().execute("E001", "今天請特休", idempotency_key="key-1")
 
     assert world.audit.events == []
 
@@ -529,7 +531,7 @@ def test_dec_09_audit_failure_propagates_after_decision_stored():
     world.audit = Exploding(world.audit, "record")
 
     with pytest.raises(RuntimeError, match="injected failure in record"):
-        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+        world.service().execute("E001", "下週三請特休", idempotency_key="key-1")
 
     stored = world.requests.find_by_idempotency_key("E001", "key-1")
     assert stored is not None
@@ -561,7 +563,81 @@ def test_dec_09_duplicate_key_race_loser_not_audited():
     world = World(NEXT_WED_FULL_DAY)
     world.requests = DuplicateKeyRace(world.requests)
 
-    result = world.service().execute("E001", "請假原文", idempotency_key="key-1")
+    result = world.service().execute("E001", "下週三請特休", idempotency_key="key-1")
 
     assert result.id == "winner"
     assert world.audit.events == []
+
+
+def test_rule_14_half_day_shortened_by_llm_escalates_without_reservation():
+    # M10 評估 C10（gpt-4o）：「下午半天 4 小時」被解析成 13:00→17:00，起訖與時數一致而核准 4h
+    world = World(
+        replace(NEXT_WED_FULL_DAY, start=at(12, 2, 13), end=at(12, 2, 17), stated_hours=4)
+    )
+
+    result = world.submit("E001", text="下週三下午請半天特休 4 小時")
+
+    assert result.status is Status.PENDING_REVIEW
+    assert result.reasons == (ReasonCode.HALF_DAY_MISMATCH,)
+    assert world.reserved("E001") == 0
+
+
+# ---------- M10：理由文字（spec §4.4） ----------
+
+# 12/2 整天 8h + 12/3 08:30–13:30 4h = 12h；E003 特休只有 8h
+TWELVE_HOURS = replace(NEXT_WED_FULL_DAY, end=at(12, 3, 13, 30), date_span="12/2 到 12/3")
+
+
+def test_dec_11_dynamic_message_stored_with_request():
+    # decide() 只取 code、把 Finding.message 丟掉（M10 之前的行為）
+    world = World(TWELVE_HOURS)
+
+    result = world.submit("E003", text="12/2 到 12/3 請特休")
+
+    assert result.reasons == (ReasonCode.INSUFFICIENT_BALANCE,)
+    assert result.reason_messages == {ReasonCode.INSUFFICIENT_BALANCE: "可用餘額不足，差 4 小時"}
+
+
+def test_dec_11_hours_mismatch_message_stored_with_request():
+    # 只保存某一種 code 的動態訊息 → 時數不符事後只剩預設說明（Codex review 1cf9ae2）
+    world = World(replace(NEXT_WED_FULL_DAY, stated_hours=4))
+
+    result = world.submit("E001")
+
+    assert result.reasons == (ReasonCode.HOURS_MISMATCH,)
+    assert result.reason_messages == {ReasonCode.HOURS_MISMATCH: "填寫 4 小時，依起訖計算為 8 小時"}
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ParserBadOutput("secret-llm-output"), ReasonCode.LLM_BAD_OUTPUT),
+        (ParserTimeout("secret-llm-output"), ReasonCode.LLM_TIMEOUT),
+    ],
+    ids=["bad_output", "timeout"],
+)
+def test_dec_12_parser_failures_use_default_message(error, code):
+    # 獨立的 catch 路徑可能把 LLM 原始輸出放進訊息（Codex review 1cf9ae2）
+    world = World(NEXT_WED_FULL_DAY)
+    world.parser = FakeParser(error=error)
+
+    result = world.submit("E001")
+
+    assert result.reasons == (code,)
+    assert result.reason_messages == {}
+
+
+def test_dec_12_fail_closed_uses_default_message_without_exception_text():
+    # 把例外文字放進訊息 → 內部細節外洩到 API 與畫面
+    world = World(NEXT_WED_FULL_DAY)
+    world.parser = FakeParser(error=RuntimeError("secret-stack-detail"))
+
+    result = world.submit("E001")
+
+    assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
+    assert result.reason_messages == {}
+    from app.domain.reason_messages import reason_details
+
+    (detail,) = reason_details(result.reasons, result.reason_messages)
+    assert detail.message.strip()
+    assert "secret-stack-detail" not in detail.message

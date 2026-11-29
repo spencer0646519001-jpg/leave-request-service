@@ -22,6 +22,7 @@ CATEGORIES = (
     "adversarial",
     "permission",
     "db_injection",
+    "colloquial",  # M10（EVAL-17）：只在 dev；hold-out 在 e45340c 已封存
 )
 
 

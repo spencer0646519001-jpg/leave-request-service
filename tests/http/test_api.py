@@ -73,6 +73,34 @@ def test_api_04_openapi_lists_all_endpoints(make_api):
     assert {"id", "status", "reasons", "version", "hours"} <= set(properties)
 
 
+def test_api_05_reason_details_keep_decision_time_values(make_api):
+    # 讀取時用「現在的」餘額重算差額（M10 之前前端的做法），事後查看數字就會變
+    twelve_hours = replace(
+        NEXT_WED_FULL_DAY,
+        end=at(12, 3, 13, 30),  # 12/2 整天 8h + 12/3 4h = 12h；E003 特休只有 8h
+        date_span="12/2 到 12/3",
+        ambiguities=("不確定",),
+    )
+    api = make_api(twelve_hours)
+    first = api.submit("E003", text="12/2 到 12/3 請特休").json()
+
+    # 另一筆 4h 自動核准，可用餘額 8h → 4h；重算會變成「差 8 小時」
+    api.parser.result = replace(
+        NEXT_WED_FULL_DAY, start=at(12, 4, 8, 30), end=at(12, 4, 13, 30), date_span="12/4"
+    )
+    assert api.submit("E003", text="12/4 請特休").json()["status"] == "APPROVED"
+
+    body = api.get("E003", f"/leave-requests/{first['id']}").json()
+    assert body["reasons"] == ["PARSE_AMBIGUOUS", "INSUFFICIENT_BALANCE"]
+    details = body["reason_details"]
+    assert [d["code"] for d in details] == body["reasons"]
+    assert details[0]["message"].strip()  # 沒有動態訊息 → 預設說明
+    assert details[1]["message"] == "可用餘額不足，差 4 小時"
+
+    spec = api.client.get("/openapi.json").json()
+    assert "reason_details" in spec["components"]["schemas"]["LeaveRequestOut"]["properties"]
+
+
 # ---------- AUTH ----------
 
 

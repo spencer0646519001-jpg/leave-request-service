@@ -1,6 +1,7 @@
 """§4 資料模型。時數與餘額一律以分鐘（整數）表示，避免浮點誤差。"""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import NewType
@@ -70,6 +71,8 @@ class LeaveRequest:
     decided_by: str
     idempotency_key: str | None
     version: int
+    reason_messages: Mapping[ReasonCode, str] = field(default_factory=dict)
+    """決策當下的動態理由文字；沒有的 code 用預設說明（reason_messages.reason_details）。"""
 
     def reservation(self) -> tuple[LeaveType, Minutes]:
         """核准時要預留的假別與分鐘數，一律取自申請本身，記錄與預留不會不一致（§6.4）。"""

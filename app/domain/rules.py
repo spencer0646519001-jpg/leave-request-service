@@ -4,6 +4,7 @@
 """
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +20,7 @@ from app.domain.models import (
     ParsedRequest,
 )
 from app.domain.reason_codes import ReasonCode
+from app.domain.work_calendar import WORK_PERIODS
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,33 @@ def check_rules(
 
 EMPLOYEE_ID = re.compile(r"(?<![A-Za-z0-9])[EMH]\d{3}(?![A-Za-z0-9])", re.IGNORECASE)
 """員工編號：E／M／H 加 3 位數字，不分大小寫，前後不能緊接英數字（§5）。"""
+
+
+_CLAUSE_BREAK = re.compile(r"[，,。；;：:、！!？?\n]")
+_HALF_DAY_PERIOD = re.compile(r"上午|下午")
+
+_HALF_DAY_PERIODS = {"上午": WORK_PERIODS[0], "下午": WORK_PERIODS[1]}
+
+
+def half_day_mismatch(text: str, start: datetime | None, end: datetime | None) -> bool:
+    """原文寫上午／下午半天，起訖卻不是同一天、剛好那個半天時段（§5，M10 評估 C10）。
+
+    同一個子句裡「上午／下午」後面出現「半天」就算，中間可夾其他字（例「下午請半天」）。
+    逐子句收集「半天」前面所有的時段詞：「上午或下午半天」兩種都要算到（Codex review 4d44d51）。
+    兩種都寫一律轉人工；起訖為 null 時不檢查（已有 PARSE_NO_DATE）。
+    """
+    halves: set[str] = set()
+    for clause in _CLAUSE_BREAK.split(unicodedata.normalize("NFKC", text)):
+        last_half = clause.rfind("半天")
+        if last_half >= 0:
+            halves.update(_HALF_DAY_PERIOD.findall(clause[:last_half]))
+    if not halves or start is None or end is None:
+        return False
+    if len(halves) > 1:
+        return True
+    opens, closes = _HALF_DAY_PERIODS[halves.pop()]
+    first, last = start.astimezone(TAIPEI), end.astimezone(TAIPEI)
+    return not (first.date() == last.date() and first.time() == opens and last.time() == closes)
 
 
 def mentions_other_employee(text: str, employee_id: str) -> bool:

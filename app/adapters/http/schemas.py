@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.application.review import ReviewAction
 from app.domain.models import Balance, LeaveRequest, LeaveType, Role, Status, minutes_to_hours
 from app.domain.reason_codes import ReasonCode
+from app.domain.reason_messages import reason_details
 
 
 class SubmitBody(BaseModel):
@@ -18,6 +19,11 @@ class ReviewBody(BaseModel):
     version: int = Field(description="GET 拿到的 version；不是目前版本 → 409")
 
 
+class ReasonDetailOut(BaseModel):
+    code: ReasonCode
+    message: str = Field(description="繁中理由；數字是決策當下的值")
+
+
 class LeaveRequestOut(BaseModel):
     id: str
     employee_id: str
@@ -25,6 +31,7 @@ class LeaveRequestOut(BaseModel):
     text: str
     status: Status
     reasons: list[ReasonCode]
+    reason_details: list[ReasonDetailOut] = Field(description="與 reasons 同順序的理由文字（M10）")
     decided_by: str
     version: int
     leave_type: LeaveType | None
@@ -43,6 +50,10 @@ class LeaveRequestOut(BaseModel):
             text=request.text,
             status=request.status,
             reasons=list(request.reasons),
+            reason_details=[
+                ReasonDetailOut(code=d.code, message=d.message)
+                for d in reason_details(request.reasons, request.reason_messages)
+            ],
             decided_by=request.decided_by,
             version=request.version,
             leave_type=parsed.leave_type if parsed else None,

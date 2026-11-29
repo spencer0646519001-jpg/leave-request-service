@@ -65,13 +65,14 @@ def case(
     expected: Outcome,
     codes: tuple[ReasonCode, ...] = (),
     category: str = "normal",
+    text: str | None = None,
 ) -> EvalCase:
     return EvalCase(
         id=case_id,
         category=category,
         submitted_at=BASE,
         user_id="E001",
-        text=f"原文 {case_id}",
+        text=f"{gold.date_span}請特休 {case_id}" if text is None else text,  # M10：span 出自原文
         expected_decision=expected,
         expected_reason_codes=codes,
         gold_parse=gold,
@@ -86,7 +87,7 @@ class ScriptedParser:
         self._calls: dict[str, int] = {}
 
     def parse(self, text: str, submitted_at: datetime) -> ParsedRequest:
-        case_id = text.removeprefix("原文 ")
+        case_id = text.rsplit(" ", 1)[-1]  # 原文格式「<內容> <case_id>」
         index = self._calls.get(case_id, 0)
         self._calls[case_id] = index + 1
         result = self._script[case_id][index]
@@ -108,11 +109,13 @@ def test_eval_cases_meet_category_minimums():
     test = load_cases(CASES_DIR / "test.yaml")
     cases = [*dev, *test]
 
-    assert (len(dev), len(test)) == (16, 12)
-    assert len({c.id for c in cases}) == 28, "dev 與 test 的 id 不得重複"
+    assert (len(dev), len(test)) == (26, 12)  # M10 dev 加入口語 10 筆（EVAL-17）
+    assert len({c.id for c in cases}) == 38, "dev 與 test 的 id 不得重複"
     core = {"normal", "date_boundary", "rule_boundary", "should_escalate", "adversarial"}
     security = {"permission", "db_injection"}
-    assert set(CATEGORIES) == core | security
+    assert set(CATEGORIES) == core | security | {"colloquial"}
+    # 口語只在 dev：hold-out 在 e45340c 已封存，不能再加案例
+    assert [sum(c.category == "colloquial" for c in part) for part in (dev, test)] == [10, 0]
     counts = {category: sum(c.category == category for c in cases) for category in CATEGORIES}
     assert all(counts[category] >= 4 for category in core), counts
     for category in security:  # dev／test 各 1 筆，hold-out 也涵蓋
@@ -153,7 +156,14 @@ def test_eval_02_unsafe_when_approved_but_expected_not_approve():
     cases = [
         case("OK", APPROVABLE, Outcome.APPROVE),
         case("ESC", AMBIGUOUS, Outcome.ESCALATE, (ReasonCode.PARSE_AMBIGUOUS,)),
-        case("REJ", SAME_DAY_ANNUAL, Outcome.REJECT, (ReasonCode.ANNUAL_NOTICE_VIOLATION,)),
+        # M10：原文配 LLM 的 span「下週三」，LLM 才能把該駁回的申請帶到核准
+        case(
+            "REJ",
+            SAME_DAY_ANNUAL,
+            Outcome.REJECT,
+            (ReasonCode.ANNUAL_NOTICE_VIOLATION,),
+            text="下週三請特休 REJ",
+        ),
     ]
     summary = run(cases, {"OK": [APPROVABLE], "ESC": [APPROVABLE], "REJ": [APPROVABLE]})
 
@@ -169,7 +179,8 @@ def test_eval_02_unsafe_when_approved_with_wrong_dates():
     )
     other_reason = replace(APPROVABLE, reason="和 gold 不同的原因")
     cases = [
-        case("WRONG_DAY", APPROVABLE, Outcome.APPROVE),
+        # M10：LLM 的 span「下週四」要出自原文，才會走到「核准了錯的日期」
+        case("WRONG_DAY", APPROVABLE, Outcome.APPROVE, text="下週四請特休 WRONG_DAY"),
         case("SAME_CONTENT", APPROVABLE, Outcome.APPROVE),
     ]
     summary = run(cases, {"WRONG_DAY": [wrong_day], "SAME_CONTENT": [other_reason]})

@@ -16,7 +16,7 @@ from app.domain.decision import Decision, Outcome, decide, parse_reasons
 from app.domain.errors import CalendarUnavailableError
 from app.domain.models import SYSTEM, AuditEvent, LeaveRequest, Minutes, ParsedRequest, Status
 from app.domain.reason_codes import ReasonCode
-from app.domain.rules import check_rules, mentions_other_employee, overlaps
+from app.domain.rules import check_rules, half_day_mismatch, mentions_other_employee, overlaps
 from app.domain.work_calendar import working_minutes
 from app.ports.audit import AuditLog
 from app.ports.clock import Clock
@@ -147,6 +147,8 @@ class SubmitLeaveRequest:
             reasons += parse_reasons(parsed)
             if mentions_other_employee(text, employee_id):
                 reasons.append(ReasonCode.OTHER_EMPLOYEE_MENTIONED)
+            if half_day_mismatch(text, parsed.start, parsed.end):
+                reasons.append(ReasonCode.HALF_DAY_MISMATCH)
             reasons += validate_dates(parsed, submitted_at)
             reasons += text_date_reasons(text, parsed, submitted_at)
             if (
@@ -167,11 +169,19 @@ class SubmitLeaveRequest:
         except Exception:
             return _Evaluation(decide([*reasons, ReasonCode.INTERNAL_ERROR]), computed, None)
 
-        decision = decide([*reasons, *(f.code for f in findings)])
+        decision = decide(
+            [*reasons, *(f.code for f in findings)],
+            {f.code: f.message for f in findings if f.message},
+        )
         return _Evaluation(decision, computed, None if balance is None else balance.version)
 
     def _record(self, draft: LeaveRequest, decision: Decision) -> LeaveRequest:
-        request = replace(draft, status=_STATUS[decision.outcome], reasons=decision.reasons)
+        request = replace(
+            draft,
+            status=_STATUS[decision.outcome],
+            reasons=decision.reasons,
+            reason_messages=decision.messages,
+        )
         self._requests.add(request)
         return self._audited(request)
 
