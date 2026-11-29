@@ -1,4 +1,4 @@
-"""DATE-01～25：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
+"""DATE-01～30：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
 
 from datetime import UTC, date, datetime
 
@@ -220,3 +220,101 @@ def test_date_25_normalized_span_in_text_passes(text, span, start, end):
 
     assert validate_dates(parsed, SUBMITTED_1124) == ()
     assert text_date_reasons(text, parsed, SUBMITTED_1124) == ()
+
+
+def full_day(span: str, month: int, day: int) -> ParsedRequest:
+    return ParsedRequest(date_span=span, start=at(month, day, 8, 30), end=at(month, day, 17, 30))
+
+
+@pytest.mark.parametrize(
+    ("span", "expected"),
+    [
+        ("12月4號", date(2026, 12, 4)),  # 號 = 日
+        ("下禮拜五", date(2026, 12, 4)),
+        ("下星期一", date(2026, 11, 30)),
+        ("這星期天", date(2026, 11, 29)),  # 天 = 日
+        ("這禮拜日", date(2026, 11, 29)),
+        ("大後天", date(2026, 11, 27)),  # +3，不是 +2
+    ],
+    ids=["hao", "li_bai_next", "xing_qi_next", "xing_qi_tian", "li_bai_ri", "da_hou_tian"],
+)
+def test_date_26_new_phrases_resolve(span, expected):
+    assert resolve_span(span, TUE_1124) == one_day(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed", "expected"),
+    [
+        # 外部審閱 #1：掃描不認「號」，矛盾的 12/5 被忽略
+        ("下週三 12月5號 請特休", full_day("下週三", 12, 2), (ReasonCode.DATE_CONFLICT,)),
+        # 外部審閱 #5：從「大後天」截出「後天」
+        ("大後天請特休", full_day("後天", 11, 26), (ReasonCode.DATE_CONFLICT,)),
+        # 外部審閱 #4：從「下下週一」截出「下週一」
+        ("下下週一請特休", full_day("下週一", 11, 30), (ReasonCode.DATE_UNVERIFIED,)),
+    ],
+    ids=["hao_conflict", "da_hou_tian", "xia_xia_zhou"],
+)
+def test_date_27_text_scan_new_phrases_and_boundaries(text, parsed, expected):
+    assert text_date_reasons(text, parsed, SUBMITTED_1124) == expected
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "禮拜五",
+        "星期五",
+        "週五",
+        "上週五",
+        "昨天",
+        "前天",
+        "十一月二十五號",
+        "1/5/2026",
+        "2026/1/5",
+        "2026-01-05",
+        "2026年",
+    ],
+    ids=[
+        "li_bai_bare",
+        "xing_qi_bare",
+        "zhou_bare",
+        "last_week",
+        "yesterday",
+        "day_before_yesterday",
+        "chinese_numerals",
+        "m_d_yyyy",
+        "yyyy_m_d",
+        "iso",
+        "year_suffix",
+    ],
+)
+def test_date_28_detect_only_phrases_unverified(phrase):
+    # span、起訖都一致；只有原文多了換算不了的日期說法（含 README「帶年份」已知限制）
+    text = f"明天請事假 {phrase}"
+
+    assert text_date_reasons(text, full_day("明天", 11, 25), SUBMITTED_1124) == (
+        ReasonCode.DATE_UNVERIFIED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed"),
+    [
+        ("明天請 4 小時事假", full_day("明天", 11, 25)),
+        ("明天 3.5 小時", full_day("明天", 11, 25)),
+        ("明天週末前請假", full_day("明天", 11, 25)),
+        ("明天週休前", full_day("明天", 11, 25)),
+        ("明天下午半天", full_day("明天", 11, 25)),
+        # 新語法裡的「禮拜五」不能再被當成不帶前綴的星期
+        ("下禮拜五請特休", full_day("下禮拜五", 12, 4)),
+    ],
+    ids=["hours", "decimal_hours", "weekend", "weekly_off", "half_day", "prefixed_weekday"],
+)
+def test_date_29_non_dates_not_flagged(text, parsed):
+    assert text_date_reasons(text, parsed, SUBMITTED_1124) == ()
+
+
+def test_date_30_fraction_still_conflicts():
+    # 已知的安全誤判：「1/2 天」當成 1 月 2 日。不能為了修它把 M/D 從掃描排除
+    assert text_date_reasons("明天請 1/2 天", full_day("明天", 11, 25), SUBMITTED_1124) == (
+        ReasonCode.DATE_CONFLICT,
+    )
