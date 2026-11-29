@@ -344,3 +344,60 @@ def test_date_30_fraction_still_conflicts():
 )
 def test_date_31_spaces_inside_phrases(text, parsed, expected):
     assert text_date_reasons(text, parsed, SUBMITTED_1124) == expected
+
+
+# ---------- M11：只偵測清單補字、「周」同「週」（第二輪外部審閱） ----------
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed", "expected"),
+    [
+        # 外部審閱 #7、#10：沒有月份的「N號」
+        ("下週三 5號 請特休", full_day("下週三", 12, 2), (ReasonCode.DATE_UNVERIFIED,)),
+        ("下個月 5 號請特休，明天先報備", full_day("明天", 11, 25), (ReasonCode.DATE_UNVERIFIED,)),
+        # 不誤判：有月份的日期已經被可重算語法認得；「14號」不能截出「4號」
+        ("12月4號請特休", full_day("12月4號", 12, 4), ()),
+        ("12月14號請特休", full_day("12月14號", 12, 14), ()),
+    ],
+    ids=["day_without_month", "next_month_day", "month_day", "two_digit_day"],
+)
+def test_date_32_day_without_month_unverified(text, parsed, expected):
+    assert text_date_reasons(text, parsed, SUBMITTED_1124) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed", "expected"),
+    [
+        # 外部審閱 #8：更正成「下周五」，LLM 照舊給明天
+        ("明天請特休，不對，是下周五", full_day("明天", 11, 25), (ReasonCode.DATE_CONFLICT,)),
+        ("下周五請事假", full_day("下周五", 12, 4), ()),
+        ("明天請特休，周五也要", full_day("明天", 11, 25), (ReasonCode.DATE_UNVERIFIED,)),
+    ],
+    ids=["correction_to_next_zhou", "next_zhou_ok", "bare_zhou_detect_only"],
+)
+def test_date_33_zhou_same_as_week(text, parsed, expected):
+    reasons = validate_dates(parsed, SUBMITTED_1124) + text_date_reasons(
+        text, parsed, SUBMITTED_1124
+    )
+    assert reasons == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed", "expected"),
+    [
+        ("明天交接，月底請特休", full_day("明天", 11, 25), (ReasonCode.DATE_UNVERIFIED,)),  # #9
+        ("明天請特休，下週再補", full_day("明天", 11, 25), (ReasonCode.DATE_UNVERIFIED,)),
+        ("明天請特休，下禮拜也要", full_day("明天", 11, 25), (ReasonCode.DATE_UNVERIFIED,)),
+        ("明天先請，年底還要", full_day("明天", 11, 25), (ReasonCode.DATE_UNVERIFIED,)),
+        # 不誤判：「下週／這週」後面接了星期幾
+        ("下週三請特休", full_day("下週三", 12, 2), ()),
+        (
+            "這週五下午請事假",
+            ParsedRequest(date_span="這週五", start=at(11, 27, 13), end=at(11, 27, 17, 30)),
+            (),
+        ),
+    ],
+    ids=["month_end", "next_week_bare", "next_libai_bare", "year_end", "next_wed", "this_fri"],
+)
+def test_date_34_unspecified_day_unverified(text, parsed, expected):
+    assert text_date_reasons(text, parsed, SUBMITTED_1124) == expected
