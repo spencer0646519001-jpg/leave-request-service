@@ -197,6 +197,8 @@ async function submit() {
   try {
     res = await api("POST", "/leave-requests", { text }, { "Idempotency-Key": pendingKey });
   } catch (e) {
+    // 送出期間換了身分：key 已被 switchIdentity 清掉，不能在新身分的畫面提示重送
+    if (forUser !== userId) return;
     // 只有 POST 本身的網路錯誤才重送：保留 key，伺服器不會建立第二筆
     $("submit-msg").textContent = "網路錯誤，請按「重送」（沿用同一筆申請）";
     $("submit").textContent = "重送";
