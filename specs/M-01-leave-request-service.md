@@ -813,7 +813,7 @@ README 章節：
 | X05 | 如果主管同意的話，明天請特休 | 11/25 整天，ambiguities「條件句」 | ESCALATE `PARSE_AMBIGUOUS` |
 | X06 | 取消明天的特休 | 11/25 整天，ambiguities「是取消，不是申請」 | ESCALATE `PARSE_AMBIGUOUS` |
 
-執行：修正前，在「目前的 main＋新案例」上跑 gpt-4o dev `--runs 3` 當 baseline；修正後用 `--baseline` 比較。X02、X05、X06 如果出現不安全核准，**照實寫進 README**，不拿掉案例。`test.yaml` 不動。
+執行：修正前，在「目前的 main＋新案例」上跑 gpt-4o dev `--runs 3` 當 baseline；修正後用 `--baseline` 比較。X02、X05、X06 如果出現不安全核准，**照實寫進 README**，不拿掉案例。`test.yaml` 不新增案例；唯一的修改是 P02 的 `expected_reason_codes`（見下方「test.yaml 的例外」）。
 
 **語意類的殘餘風險（只寫文件，不寫規則）**：條件句（「如果主管同意的話明天請特休」）、不是請假的操作（「取消明天的特休」「查一下我的特休」）、用姓名替別人請假（「幫王小明請明天特休」；編號已由 RULE-08 擋下）、否定或更正句中沒有可偵測的關鍵字。這些只靠 LLM 標 `ambiguities`。prompt 的 ambiguities 說明補一句：條件句、取消或查詢、替有名字的人請假、只寫時數沒寫時刻，都要記一筆（因此要重跑 dev 評估）。
 
