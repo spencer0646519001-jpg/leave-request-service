@@ -1,4 +1,4 @@
-"""DATE-01～30：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
+"""DATE-01～31：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
 
 from datetime import UTC, date, datetime
 
@@ -328,3 +328,19 @@ def test_date_30_fraction_still_conflicts():
     assert text_date_reasons("明天請 1/2 天", full_day("明天", 11, 25), SUBMITTED_1124) == (
         ReasonCode.DATE_CONFLICT,
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "parsed", "expected"),
+    [
+        ("下 禮拜五請特休", full_day("下禮拜五", 12, 4), ()),
+        ("12 月 4 號請特休", full_day("12月4號", 12, 4), ()),
+        # 空白不能讓邊界失效
+        ("下 下週一請特休", full_day("下週一", 11, 30), (ReasonCode.DATE_UNVERIFIED,)),
+        # 數字之間的空白不能合併：「12/212/5」會一個日期都掃不到（Codex review 59ffb67）
+        ("12/2 12/5 請特休", full_day("12/2", 12, 2), (ReasonCode.DATE_CONFLICT,)),
+    ],
+    ids=["spaced_weekday", "spaced_month_day", "spaced_boundary", "digits_not_merged"],
+)
+def test_date_31_spaces_inside_phrases(text, parsed, expected):
+    assert text_date_reasons(text, parsed, SUBMITTED_1124) == expected
