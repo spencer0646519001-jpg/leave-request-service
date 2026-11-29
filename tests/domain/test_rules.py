@@ -275,6 +275,8 @@ def test_rule_10_overlap_is_time_interval_intersection(new, old, expected):
         ("下週三下午半天", at(12, 2, 8, 30), at(12, 2, 17, 30), True),  # 半天卻給整天
         ("下週三上午半天", at(12, 2, 9), at(12, 2, 12), True),
         ("下週三上午半天、下午半天", at(12, 2, 8, 30), at(12, 2, 17, 30), True),  # 兩種都寫
+        # 兩種共用一個「半天」：從「上午」吃到「半天」的 regex 只會抓到上午（Codex review 4d44d51）
+        ("下週三上午或下午半天", at(12, 2, 8, 30), at(12, 2, 12), True),
         ("下週三下午 半天", at(12, 2, 13), at(12, 2, 17), True),  # 中間有空白
         # 跨日：只比時刻不比日期的實作會放行（Codex review e4bdf83）
         ("12/2 到 12/3，最後一天下午半天", at(12, 2, 13), at(12, 3, 17, 30), True),
@@ -287,6 +289,7 @@ def test_rule_10_overlap_is_time_interval_intersection(new, old, expected):
         "full_day_for_half",
         "morning_shifted",
         "both_halves",
+        "shared_half",
         "spaced",
         "multi_day",
         "exact_afternoon",
