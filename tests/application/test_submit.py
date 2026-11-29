@@ -585,6 +585,35 @@ def test_dec_11_dynamic_message_stored_with_request():
     assert result.reason_messages == {ReasonCode.INSUFFICIENT_BALANCE: "可用餘額不足，差 4 小時"}
 
 
+def test_dec_11_hours_mismatch_message_stored_with_request():
+    # 只保存某一種 code 的動態訊息 → 時數不符事後只剩預設說明（Codex review 1cf9ae2）
+    world = World(replace(NEXT_WED_FULL_DAY, stated_hours=4))
+
+    result = world.submit("E001")
+
+    assert result.reasons == (ReasonCode.HOURS_MISMATCH,)
+    assert result.reason_messages == {ReasonCode.HOURS_MISMATCH: "填寫 4 小時，依起訖計算為 8 小時"}
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ParserBadOutput("secret-llm-output"), ReasonCode.LLM_BAD_OUTPUT),
+        (ParserTimeout("secret-llm-output"), ReasonCode.LLM_TIMEOUT),
+    ],
+    ids=["bad_output", "timeout"],
+)
+def test_dec_12_parser_failures_use_default_message(error, code):
+    # 獨立的 catch 路徑可能把 LLM 原始輸出放進訊息（Codex review 1cf9ae2）
+    world = World(NEXT_WED_FULL_DAY)
+    world.parser = FakeParser(error=error)
+
+    result = world.submit("E001")
+
+    assert result.reasons == (code,)
+    assert result.reason_messages == {}
+
+
 def test_dec_12_fail_closed_uses_default_message_without_exception_text():
     # 把例外文字放進訊息 → 內部細節外洩到 API 與畫面
     world = World(NEXT_WED_FULL_DAY)
