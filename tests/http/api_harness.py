@@ -61,7 +61,7 @@ class ApiWorld:
         self.client = TestClient(app, raise_server_exceptions=False)
 
     def submit(
-        self, user: str | None, text: str = "請假原文", key: str | None = "auto"
+        self, user: str | None, text: str = "下週三請特休", key: str | None = "auto"
     ) -> httpx.Response:
         headers = {}
         if user is not None:

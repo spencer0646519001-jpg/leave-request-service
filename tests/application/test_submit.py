@@ -55,6 +55,7 @@ class World:
 
     def __init__(self, parsed: ParsedRequest, balances: InMemoryBalanceRepo | None = None):
         self.parser = FakeParser(parsed)
+        self.default_text = f"{parsed.date_span}請特休"  # M10：span 必須出自原文
         self.calendar = FakeHolidayCalendar()
         self.directory = FakeDirectory()
         # balance_store 是真正的資料；DEC-08 可能把 self.balances 換成會拋錯的包裝，斷言不能經過它
@@ -73,7 +74,8 @@ class World:
             audit=self.audit,
         )
 
-    def submit(self, employee_id: str, text: str = "請假原文") -> LeaveRequest:
+    def submit(self, employee_id: str, text: str | None = None) -> LeaveRequest:
+        text = self.default_text if text is None else text
         result = self.service().execute(employee_id, text, idempotency_key="key-1")
         stored = self.requests.get(result.id)
         assert stored == result, "回傳的結果必須就是存進資料庫的那一筆"
@@ -249,7 +251,7 @@ def test_llm_06_submit_passes_aware_submitted_at_to_parser():
     # 只傳日期或 naive 時間，真的 parser 無法把 submitted_at 與時區放進 payload
     world = World(NEXT_WED_FULL_DAY)
 
-    world.submit("E001")
+    world.submit("E001", text="請假原文")
 
     (text, submitted_at), *_ = world.parser.calls
     assert text == "請假原文"
@@ -505,7 +507,7 @@ def test_dec_09_decision_write_failure_not_audited():
     world.requests = Exploding(world.requests, "add")
 
     with pytest.raises(RuntimeError, match="injected failure in add"):
-        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+        world.service().execute("E001", "今天請特休", idempotency_key="key-1")
 
     assert world.audit.events == []
 
@@ -529,7 +531,7 @@ def test_dec_09_audit_failure_propagates_after_decision_stored():
     world.audit = Exploding(world.audit, "record")
 
     with pytest.raises(RuntimeError, match="injected failure in record"):
-        world.service().execute("E001", "請假原文", idempotency_key="key-1")
+        world.service().execute("E001", "下週三請特休", idempotency_key="key-1")
 
     stored = world.requests.find_by_idempotency_key("E001", "key-1")
     assert stored is not None
@@ -561,7 +563,7 @@ def test_dec_09_duplicate_key_race_loser_not_audited():
     world = World(NEXT_WED_FULL_DAY)
     world.requests = DuplicateKeyRace(world.requests)
 
-    result = world.service().execute("E001", "請假原文", idempotency_key="key-1")
+    result = world.service().execute("E001", "下週三請特休", idempotency_key="key-1")
 
     assert result.id == "winner"
     assert world.audit.events == []

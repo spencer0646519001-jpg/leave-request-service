@@ -1,4 +1,4 @@
-"""DATE-01～22：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
+"""DATE-01～25：依 date_span 重算日期，並和 LLM 的 start／end 比對（spec §5）。"""
 
 from datetime import UTC, date, datetime
 
@@ -180,4 +180,38 @@ def test_date_21_date_in_text_missing_from_span_conflicts():
 def test_date_22_dates_in_text_within_range_pass(text, start, end):
     parsed = ParsedRequest(start=start, end=end)
 
+    assert text_date_reasons(text, parsed, SUBMITTED_1124) == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "start", "end"),
+    [
+        # 外部審閱 #2：span 抄錯成 12/7，日期也照錯的 span 算 → 重算一致
+        ("12月1號到12月8號請特休", "12/1 到 12/7", at(12, 1, 8, 30), at(12, 7, 17, 30)),
+        # 外部審閱 #3：「下禮拜五」被抄成原文沒有的「這週五」
+        ("下禮拜五想請特休", "這週五", at(11, 27, 8, 30), at(11, 27, 17, 30)),
+        # 「昨天」被抄成「今天」，就不會是 DATE_IN_PAST
+        ("昨天發燒請病假", "今天", at(11, 24, 8, 30), at(11, 24, 17, 30)),
+    ],
+    ids=["range_end_rewritten", "relative_week_rewritten", "yesterday_as_today"],
+)
+def test_date_24_span_not_in_text_unverified(text, span, start, end):
+    parsed = ParsedRequest(date_span=span, start=start, end=end)
+
+    assert ReasonCode.DATE_UNVERIFIED in text_date_reasons(text, parsed, SUBMITTED_1124)
+
+
+@pytest.mark.parametrize(
+    ("text", "span", "start", "end"),
+    [
+        ("12/1到12/3請特休", "12/1 到 12/3", at(12, 1, 8, 30), at(12, 3, 17, 30)),  # 空白不同
+        ("１２／４請事假", "12/4", at(12, 4, 8, 30), at(12, 4, 17, 30)),  # 原文全形
+        ("１２／４請事假", "１２／４", at(12, 4, 8, 30), at(12, 4, 17, 30)),  # span 照抄全形
+    ],
+    ids=["spacing", "fullwidth_text", "fullwidth_span"],
+)
+def test_date_25_normalized_span_in_text_passes(text, span, start, end):
+    parsed = ParsedRequest(date_span=span, start=start, end=end)
+
+    assert validate_dates(parsed, SUBMITTED_1124) == ()
     assert text_date_reasons(text, parsed, SUBMITTED_1124) == ()
