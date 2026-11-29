@@ -13,18 +13,32 @@ from app.domain.work_calendar import WORK_PERIODS
 TAIPEI = ZoneInfo("Asia/Taipei")
 
 WEEKDAYS = "一二三四五六日"
-RELATIVE_DAYS = {"今天": 0, "明天": 1, "後天": 2}
+RELATIVE_DAYS = {"今天": 0, "明天": 1, "後天": 2, "大後天": 3}
 
 _PHRASES = (
-    r"(?P<relative>今天|明天|後天)"
-    rf"|(?P<week>這|下)週(?P<weekday>[{WEEKDAYS}])"
-    r"|(?<!\d)(?P<m1>\d{1,2})/(?P<d1>\d{1,2})(?!\d)"
-    r"|(?<!\d)(?P<m2>\d{1,2})月(?P<d2>\d{1,2})日"
+    r"(?P<relative>大後天|(?<![大前])後天|今天|明天)"
+    rf"|(?<!下)(?P<week>這|下)(?:週|星期|禮拜)(?P<weekday>[{WEEKDAYS}天])"
+    r"|(?<![\d/])(?P<m1>\d{1,2})/(?P<d1>\d{1,2})(?![\d/])"
+    r"|(?<![\d年])(?P<m2>\d{1,2})月(?P<d2>\d{1,2})[日號]"
 )
-"""可重算語法（§5）。date_span 的重算與原文掃描共用這一份。"""
+"""可重算語法（§5）。date_span 的重算與原文掃描共用這一份。
+
+lookbehind 是邊界（M10 外部審閱）：「下下週一」不能截出「下週一」、「大後天」不能截出「後天」、
+`1/5/2026`、`2026/1/5` 不能截出 `1/5`、「2026年12月5日」不能截出「12月5日」。
+"""
+
+_CHINESE_DIGITS = "〇零一二三四五六七八九十"
+_DETECT_ONLY = (
+    rf"(?:週|星期|禮拜)[{WEEKDAYS}天]"  # 不帶「這／下」，含「上週X」「下下週X」
+    r"|昨天|前天"
+    rf"|[{_CHINESE_DIGITS}]+月[{_CHINESE_DIGITS}]+[日號]"
+    r"|\d{4}[/-]\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4}|\d{3,4}年"
+)
+"""只偵測、不換算（§5，M10）：原文出現就 DATE_UNVERIFIED。先遮掉可重算語法命中的部分再掃。"""
 
 PHRASE = re.compile(rf"\s*(?:{_PHRASES})\s*")
 TEXT_DATE = re.compile(_PHRASES)
+DETECT_ONLY = re.compile(_DETECT_ONLY)
 RANGE_SEPARATOR = re.compile(r"[到至]")
 _WHITESPACE = re.compile(r"\s+")
 
@@ -89,6 +103,7 @@ def text_date_reasons(
     - span 每一段正規化後都必須是原文的子字串，否則 DATE_UNVERIFIED（M10 外部審閱）。
     - 原文中的日期不在 start～end 的日期範圍內 → DATE_CONFLICT（M7 評估 H03）。
       認得語法、卻不是存在的日期（例 2/30）也算，寧可轉人工。
+    - 原文出現只偵測、不換算的說法（例「週五」「昨天」、帶年份）→ DATE_UNVERIFIED（M10）。
     起訖為 null 時仍檢查 span 出處（比照 DATE-18），只略過需要日期範圍的原文掃描。
     """
     reasons: list[ReasonCode] = []
@@ -96,10 +111,14 @@ def text_date_reasons(
         reasons.append(ReasonCode.DATE_UNVERIFIED)
     if parsed.start is None or parsed.end is None:
         return tuple(reasons)
+    scanned = unicodedata.normalize("NFKC", text)
+    unresolved = TEXT_DATE.sub(lambda m: "\0" * len(m[0]), scanned)
+    if DETECT_ONLY.search(unresolved):
+        reasons.append(ReasonCode.DATE_UNVERIFIED)
     today = submitted_at.astimezone(TAIPEI).date()
     first = parsed.start.astimezone(TAIPEI).date()
     last = parsed.end.astimezone(TAIPEI).date()
-    for match in TEXT_DATE.finditer(unicodedata.normalize("NFKC", text)):
+    for match in TEXT_DATE.finditer(scanned):
         day = _phrase_to_date(match, today)
         if day is None or not first <= day <= last:
             reasons.append(ReasonCode.DATE_CONFLICT)
@@ -145,7 +164,8 @@ def _phrase_to_date(match: re.Match[str], today: date) -> date | None:
     if match["week"]:
         monday = today - timedelta(days=today.weekday())
         weeks_ahead = 1 if match["week"] == "下" else 0
-        return monday + timedelta(weeks=weeks_ahead, days=WEEKDAYS.index(match["weekday"]))
+        weekday = WEEKDAYS.index(match["weekday"].replace("天", "日"))
+        return monday + timedelta(weeks=weeks_ahead, days=weekday)
     month = int(match["m1"] or match["m2"])
     day = int(match["d1"] or match["d2"])
     return _nearest_future(month, day, today)
