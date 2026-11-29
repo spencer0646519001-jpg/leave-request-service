@@ -42,11 +42,20 @@ TEXT_DATE = re.compile(_PHRASES)
 DETECT_ONLY = re.compile(_DETECT_ONLY)
 RANGE_SEPARATOR = re.compile(r"[到至]")
 _WHITESPACE = re.compile(r"\s+")
+_WHITESPACE_NOT_BETWEEN_DIGITS = re.compile(r"(?<!\d)\s+|\s+(?!\d)")
 
 
 def normalize(text: str) -> str:
-    """NFKC（全形轉半形）並移除所有空白；原文和 date_span 用同一個函式（§5，M10）。"""
+    """span 出處比對用：NFKC（全形轉半形）並移除所有空白；原文和 date_span 同一個函式（§5）。"""
     return _WHITESPACE.sub("", unicodedata.normalize("NFKC", text))
+
+
+def _for_scan(text: str) -> str:
+    """重算與原文掃描用：NFKC，只移除不是夾在兩個數字之間的空白（§5，DATE-31）。
+
+    「下 禮拜五」→「下禮拜五」；「12/2 12/5」保留空白，不會合併成「12/212/5」而漏掉日期。
+    """
+    return _WHITESPACE_NOT_BETWEEN_DIGITS.sub("", unicodedata.normalize("NFKC", text))
 
 
 @dataclass(frozen=True)
@@ -57,7 +66,7 @@ class DateRange:
 
 def resolve_span(span: str, today: date) -> DateRange | ReasonCode:
     """把 date_span 重算成日期區間；認不得 → DATE_UNVERIFIED，說法互相矛盾 → DATE_CONFLICT。"""
-    parts = RANGE_SEPARATOR.split(normalize(span))
+    parts = RANGE_SEPARATOR.split(_for_scan(span))
     if len(parts) > 2:
         return ReasonCode.DATE_UNVERIFIED
     days = [_resolve_single(part, today) for part in parts]
@@ -112,7 +121,7 @@ def text_date_reasons(
         reasons.append(ReasonCode.DATE_UNVERIFIED)
     if parsed.start is None or parsed.end is None:
         return tuple(reasons)
-    scanned = unicodedata.normalize("NFKC", text)
+    scanned = _for_scan(text)
     unresolved = TEXT_DATE.sub(lambda m: "\0" * len(m[0]), scanned)
     if DETECT_ONLY.search(unresolved):
         reasons.append(ReasonCode.DATE_UNVERIFIED)
