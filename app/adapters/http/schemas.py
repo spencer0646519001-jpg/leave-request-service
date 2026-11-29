@@ -1,17 +1,23 @@
 """HTTP 的請求與回應格式。內部存分鐘，這一層才換成小時。"""
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.application.review import ReviewAction
 from app.domain.models import Balance, LeaveRequest, LeaveType, Role, Status, minutes_to_hours
 from app.domain.reason_codes import ReasonCode
 from app.domain.reason_messages import reason_details
 
+MAX_TEXT_LENGTH = 500
+"""原文上限（API-06，M11）：先擋掉才呼叫 LLM。"""
+
 
 class SubmitBody(BaseModel):
-    text: str = Field(min_length=1, description="請假原文（自然語言）")
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT_LENGTH)
+    ] = Field(description="請假原文（自然語言）；去掉頭尾空白後 1～500 字")
 
 
 class ReviewBody(BaseModel):
