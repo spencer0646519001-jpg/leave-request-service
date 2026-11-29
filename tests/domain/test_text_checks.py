@@ -109,6 +109,9 @@ def test_rule_16_period_must_contain_range(text, start, end, leave_type, expecte
         # 口語時刻只偵測、不換算：就算換算後剛好對，也轉人工
         ("明天 3點 到 5點 請特休", at(11, 25, 15), at(11, 25, 17), ANNUAL, {TIME}),
         ("明天三點半前請特休", at(11, 25, 8, 30), at(11, 25, 15, 30), ANNUAL, {TIME}),
+        # 看得出是時刻的「一點」：只認「一點半」時，下午時段檢查也會通過而核准（Codex f6dc293）
+        ("明天下午一點開始請特休", at(11, 25, 14), at(11, 25, 17, 30), ANNUAL, {TIME}),
+        ("明天一點鐘開始請特休", at(11, 25, 13), at(11, 25, 17, 30), ANNUAL, {TIME}),
         # 不誤殺
         (
             "明天 15:30 到 17:30 請特休 2 小時",
@@ -130,6 +133,8 @@ def test_rule_16_period_must_contain_range(text, start, end, leave_type, expecte
         "clock_changed",
         "colloquial_arabic",
         "colloquial_chinese_half",
+        "yidian_after_period",
+        "yidian_zhong",
         "clock_and_hours_match",
         "fullwidth_colon",
         "yidian_not_clock",
