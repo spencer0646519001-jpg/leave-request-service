@@ -18,7 +18,7 @@
 | M5 LLM Parser | ✅ |
 | M6 HTTP API、身分、權限、冪等、審核 | ✅ |
 | M7 評估集 | ✅ |
-| M9 簡單前端 | ⏳ |
+| M9 簡單前端 | ✅ |
 | M8 文件 | ⏳ |
 
 ## 快速開始
@@ -41,6 +41,12 @@ DATABASE_PATH=leave.db LLM_PROVIDER=fake uv run uvicorn app.bootstrap:build_app 
 ```
 
 `DATABASE_PATH` 必填；資料庫不存在或 schema 版本不符時拒絕啟動。
+
+**瀏覽器 demo**：啟動後開 <http://127.0.0.1:8000/>。這是單頁前端 `frontend/index.html`，不需要建置。可以切換身分、送出申請、看結果與餘額；主管與 HR 另外看得到待審佇列。前端只呼叫下表的 API，權限都由後端判斷。
+
+- `LLM_PROVIDER=fake` 時，parser 回傳空的解析結果，**每一筆都會以 `PARSE_NO_TYPE` 轉人工**，只能看到審核流程。要看到核准、駁回，請改用真實 LLM：`uv run --env-file .env uvicorn ...`（`.env` 設定 `openai_compat`）。
+- 每次「新的申請」產生新的 `Idempotency-Key`；網路錯誤時按「重送」會沿用同一個 key，不會重複建立。
+- 原文與原因一律以純文字顯示（`textContent`），員工在原文放 HTML 不會在主管的畫面上執行。
 
 | 端點 | 說明 |
 |---|---|
@@ -325,6 +331,26 @@ uv run --env-file .env python -m eval.run_eval --split test --runs 3 --final
 - **程式碼 sha**（EVAL-15）：跑真實 LLM 時工作區必須乾淨（`eval/results/` 除外），結果 JSON 的 git sha 才對得到實際執行的程式。
 - **hold-out 封存**（EVAL-16）：跑 test 必須加 `--final`；final 結果另存到 `eval/results/final/` 並 commit。同一份 `test.yaml` 跑過 final 就拒絕再跑；刪除或搬走 final 結果會讓工作區變髒而被擋下。
 - 限制：這是本機防呆，防的是不小心或順手的操作。刻意把「刪除 final 結果」也 commit 進去就擋不住，但刪除會留在 git 歷史裡，事後查得到。主 checkout 裡未追蹤的 `.claude/`（本機工具狀態）也會被當成改動，在那裡跑真實評估前要先把它加進 `.gitignore`。
+
+## 前端手動驗收（M9）
+
+2026-11-29（週日），用全新種子資料庫、真實 LLM gpt-4o、Chrome。
+
+| AC | 操作 | 結果 |
+|---|---|---|
+| FE-01 | E001 送出「明天想請一天特休」 | ✅ 核准 11/30 08:30–17:30、8h；特休可用 40 → 32，已預留 8 |
+| FE-02 | E002（特休 2h）送出「下週一請一天特休」 | ✅ 轉人工，`INSUFFICIENT_BALANCE`，顯示「差 6 小時」 |
+| FE-03 | 同一筆在同一個 tick 連點送出 5 次 | ✅ 只建立 1 筆（M001 的待審清單裡 E002 只有 1 筆） |
+| FE-04 | 切到 M001 | ✅ 出現待審佇列，E002 那筆的原文、理由都顯示，沒有遮罩（AUTH-04） |
+| FE-05 | 分頁 A 用 M001、分頁 B 用 H001，審同一筆 | ✅ A 駁回成功；B 用舊 version 駁回，顯示「已被他人處理，請重新整理」 |
+| FE-06 | 切到 E001 | ✅ 看不到待審佇列 |
+
+另外檢查：
+- 409 依錯誤碼顯示：FE-05 時 H001 先按核准，E002 餘額不足，顯示「可用餘額不足」，沒有誤報成「已被他人處理」。
+- 網路錯誤重送：讓第一次送出失敗，按鈕變成「重送」，兩次送出用同一個 `Idempotency-Key`，第二次核准。
+- XSS：E003 送出含 `<img onerror>`、`<script>` 的原文，M002 的佇列以純文字顯示，沒有產生元素，也沒有執行。
+
+觀察：FE-02 在週日送出，依規則「下週一」是 11/30，gpt-4o 卻給 12/7，程式另外標出 `DATE_MISMATCH`、`DATE_CONFLICT`。這是「評估」提過的「下週X」算錯問題，被程式的日期驗證擋下，沒有被核准。
 
 ## 未完成與後續規劃
 
