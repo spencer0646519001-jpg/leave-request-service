@@ -6,6 +6,7 @@
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from app.domain.models import (
     hours_to_minutes,
     minutes_to_hours,
 )
+from app.domain.reason_codes import ReasonCode
 
 INSERT_REQUEST = (
     "INSERT INTO leave_requests "
@@ -215,3 +217,29 @@ def test_db_15_audit_log_update_delete_aborted(db: Path, conn: sqlite3.Connectio
         conn.execute(sql)
 
     assert [tuple(r) for r in conn.execute("SELECT actor FROM audit_log")] == [(SYSTEM,)]
+
+
+def test_db_17_reason_messages_must_be_json(conn: sqlite3.Connection):
+    # 沒有 json_valid 約束 → 壞資料寫得進去，讀取時才炸
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO leave_requests"
+            " (id, employee_id, submitted_at, text, status, reasons_json, reason_messages_json,"
+            " decided_by)"
+            " VALUES ('R1', 'E001', '2026-11-24T09:00:00+08:00', '明天特休', 'PENDING_REVIEW',"
+            " '[]', 'not json', 'SYSTEM')"
+        )
+
+
+def test_db_17_reason_messages_round_trip(db: Path):
+    # 存取漏掉這個欄位 → 事後查看只剩預設說明，決策當下的差額不見
+    repo = SqliteRequestRepo(db)
+    messages = {ReasonCode.INSUFFICIENT_BALANCE: "可用餘額不足，差 4 小時"}
+    request = replace(
+        make_request(), reasons=(ReasonCode.INSUFFICIENT_BALANCE,), reason_messages=messages
+    )
+
+    repo.add(request)
+
+    assert repo.get("R1").reason_messages == messages
+    assert SCHEMA_VERSION == 3

@@ -1,4 +1,4 @@
-"""DEC-01～09、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
+"""DEC-01～12、CONC-01、CONC-05、LLM-11、RULE-11～13：送出申請的決策、fail-closed 與預留。"""
 
 import threading
 from contextlib import closing
@@ -567,3 +567,35 @@ def test_dec_09_duplicate_key_race_loser_not_audited():
 
     assert result.id == "winner"
     assert world.audit.events == []
+
+
+# ---------- M10：理由文字（spec §4.4） ----------
+
+# 12/2 整天 8h + 12/3 08:30–13:30 4h = 12h；E003 特休只有 8h
+TWELVE_HOURS = replace(NEXT_WED_FULL_DAY, end=at(12, 3, 13, 30), date_span="12/2 到 12/3")
+
+
+def test_dec_11_dynamic_message_stored_with_request():
+    # decide() 只取 code、把 Finding.message 丟掉（M10 之前的行為）
+    world = World(TWELVE_HOURS)
+
+    result = world.submit("E003", text="12/2 到 12/3 請特休")
+
+    assert result.reasons == (ReasonCode.INSUFFICIENT_BALANCE,)
+    assert result.reason_messages == {ReasonCode.INSUFFICIENT_BALANCE: "可用餘額不足，差 4 小時"}
+
+
+def test_dec_12_fail_closed_uses_default_message_without_exception_text():
+    # 把例外文字放進訊息 → 內部細節外洩到 API 與畫面
+    world = World(NEXT_WED_FULL_DAY)
+    world.parser = FakeParser(error=RuntimeError("secret-stack-detail"))
+
+    result = world.submit("E001")
+
+    assert result.reasons == (ReasonCode.INTERNAL_ERROR,)
+    assert result.reason_messages == {}
+    from app.domain.reason_messages import reason_details
+
+    (detail,) = reason_details(result.reasons, result.reason_messages)
+    assert detail.message.strip()
+    assert "secret-stack-detail" not in detail.message
