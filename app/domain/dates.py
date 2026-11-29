@@ -34,8 +34,11 @@ _DETECT_ONLY = (
     rf"|[{_CHINESE_DIGITS}]+月[{_CHINESE_DIGITS}]+[日號]"
     r"|(?<!\d)\d{4}([/-])\d{1,2}\1\d{1,2}(?!\d)|(?<!\d)\d{1,2}/\d{1,2}/\d{2,4}(?!\d)"
     r"|\d{3,4}年"
+    r"|(?<![月\d])\d{1,2}[號日]"  # M11：沒有月份的 N號／N日
+    r"|月底|月初|月中|下個?月|年底"  # M11：沒指定哪一天
+    rf"|(?:這|下)(?:週|星期|禮拜)(?![{WEEKDAYS}天])"  # M11：「下週」後面沒接星期幾
 )
-"""只偵測、不換算（§5，M10）：原文出現就 DATE_UNVERIFIED。先遮掉可重算語法命中的部分再掃。"""
+"""只偵測、不換算（§5，M10、M11）：原文出現就 DATE_UNVERIFIED。先遮掉可重算語法命中的部分再掃。"""
 
 PHRASE = re.compile(rf"\s*(?:{_PHRASES})\s*")
 TEXT_DATE = re.compile(_PHRASES)
@@ -46,8 +49,8 @@ _WHITESPACE_NOT_BETWEEN_DIGITS = re.compile(r"(?<!\d)\s+|\s+(?!\d)")
 
 
 def normalize(text: str) -> str:
-    """span 出處比對用：NFKC（全形轉半形）並移除所有空白；原文和 date_span 同一個函式（§5）。"""
-    return _WHITESPACE.sub("", unicodedata.normalize("NFKC", text))
+    """span 出處比對用：NFKC、周→週，並移除所有空白；原文和 date_span 同一個函式（§5）。"""
+    return _WHITESPACE.sub("", _nfkc(text))
 
 
 def _for_scan(text: str) -> str:
@@ -55,7 +58,12 @@ def _for_scan(text: str) -> str:
 
     「下 禮拜五」→「下禮拜五」；「12/2 12/5」保留空白，不會合併成「12/212/5」而漏掉日期。
     """
-    return _WHITESPACE_NOT_BETWEEN_DIGITS.sub("", unicodedata.normalize("NFKC", text))
+    return _WHITESPACE_NOT_BETWEEN_DIGITS.sub("", _nfkc(text))
+
+
+def _nfkc(text: str) -> str:
+    """NFKC（全形轉半形），並把「周」換成「週」（§5，M11 DATE-33）。"""
+    return unicodedata.normalize("NFKC", text).replace("周", "週")
 
 
 @dataclass(frozen=True)
