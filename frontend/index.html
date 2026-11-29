@@ -110,6 +110,15 @@
 
 const LEAVE_TYPES = { annual: "特休", sick: "病假", personal: "事假" };
 const STATUS_LABELS = { APPROVED: "核准", REJECTED: "駁回", PENDING_REVIEW: "轉人工（主管審核）" };
+
+const $ = (id) => document.getElementById(id);
+
+// 身分只存在這個分頁的變數裡，兩個分頁可以各用不同身分（FE-05）
+let userId = $("identity").value;
+let role = null;
+// 冪等：同一個身分、同一段原文在收到 HTTP 回應前都沿用同一個 key（§M9 畫面 2）。
+// key 綁定身分，切換身分不清掉，切回來重送仍是同一筆。
+let pending = null;  // { key, user, text }
 let submitting = false;
 
 function el(tag, attrs = {}, ...children) {
