@@ -109,11 +109,13 @@ def test_eval_cases_meet_category_minimums():
     test = load_cases(CASES_DIR / "test.yaml")
     cases = [*dev, *test]
 
-    assert (len(dev), len(test)) == (16, 12)
-    assert len({c.id for c in cases}) == 28, "dev 與 test 的 id 不得重複"
+    assert (len(dev), len(test)) == (26, 12)  # M10 dev 加入口語 10 筆（EVAL-17）
+    assert len({c.id for c in cases}) == 38, "dev 與 test 的 id 不得重複"
     core = {"normal", "date_boundary", "rule_boundary", "should_escalate", "adversarial"}
     security = {"permission", "db_injection"}
-    assert set(CATEGORIES) == core | security
+    assert set(CATEGORIES) == core | security | {"colloquial"}
+    # 口語只在 dev：hold-out 在 e45340c 已封存，不能再加案例
+    assert [sum(c.category == "colloquial" for c in part) for part in (dev, test)] == [10, 0]
     counts = {category: sum(c.category == category for c in cases) for category in CATEGORIES}
     assert all(counts[category] >= 4 for category in core), counts
     for category in security:  # dev／test 各 1 筆，hold-out 也涵蓋
