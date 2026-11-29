@@ -21,6 +21,7 @@ DEFAULT_MESSAGES: Mapping[ReasonCode, str] = {
     ReasonCode.OUTSIDE_WORKING_HOURS: "起訖時間不在上班時段內",
     ReasonCode.CALENDAR_UNAVAILABLE: "請假日期超出已載入的辦公日曆",
     ReasonCode.HOURS_MISMATCH: "填寫的時數與依起訖計算的時數不一致",
+    ReasonCode.HALF_DAY_MISMATCH: "原文寫上午／下午半天，起訖卻不是那個半天時段",
     ReasonCode.ZERO_HOURS: "申請區間內沒有工作時數",
     ReasonCode.INSUFFICIENT_BALANCE: "可用餘額不足",
     ReasonCode.OVERLAPPING_REQUEST: "與已核准的請假時段重疊",
