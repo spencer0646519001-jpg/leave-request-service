@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>請假申請服務 Demo</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --panel: #fff; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb;
+    --brand: #2563eb; --brand-ink: #fff;
+    --ok: #15803d; --ok-bg: #ecfdf3; --bad: #b91c1c; --bad-bg: #fef2f2; --wait: #a16207; --wait-bg: #fefce8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; color: var(--ink);
+    background: linear-gradient(160deg, #c7d2fe 0%, #e0e7ff 40%, #dbeafe 100%) fixed;
+    font: 15px/1.6 system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
+  header { background: #1e3a8a; color: #fff; box-shadow: 0 2px 8px rgba(30,58,138,.25); }
+  .bar { max-width: 920px; margin: 0 auto; padding: .8rem 1.2rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+  .logo { font-weight: 700; font-size: 1.15rem; margin-right: auto; }
+  .logo small { font-weight: 400; color: #bfdbfe; font-size: .8rem; margin-left: .4rem; }
+  header .role-tag { background: rgba(255,255,255,.18); color: #fff; }
+  header select { color: var(--ink); }
+  main { max-width: 920px; margin: 1.2rem auto; padding: 0 1.2rem; }
+  section { background: var(--panel); border: 1px solid rgba(255,255,255,.7); border-radius: 14px; padding: 1.1rem 1.2rem; margin-bottom: 1rem;
+    box-shadow: 0 4px 16px rgba(30,58,138,.10); }
+  h2 { font-size: 1rem; margin: 0 0 .8rem; display: flex; align-items: center; gap: .6rem; }
+  .note { color: var(--wait); background: var(--wait-bg); border: 1px solid #fde68a; padding: .45rem .8rem; border-radius: 8px; font-size: .85rem; margin: 0 0 1rem; }
+  code { font-size: .85em; background: rgba(0,0,0,.05); padding: 0 .25rem; border-radius: 4px; }
+  select, textarea { font: inherit; color: inherit; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; }
+  select { padding: .35rem .6rem; }
+  textarea { width: 100%; min-height: 5rem; padding: .6rem .75rem; resize: vertical; }
+  select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+  button { font: inherit; border: 1px solid #d1d5db; background: #fff; color: var(--ink); padding: .4rem 1rem; border-radius: 8px; cursor: pointer; }
+  button:hover:not(:disabled) { filter: brightness(.96); }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); font-weight: 600; }
+  button.approve { background: var(--ok); border-color: var(--ok); color: #fff; }
+  button.reject { color: var(--bad); border-color: #fca5a5; }
+  button.small { padding: .15rem .6rem; font-size: .85rem; }
+  .row { display: flex; align-items: center; gap: .8rem; margin-top: .7rem; flex-wrap: wrap; }
+  .role-tag { font-size: .8rem; padding: .1rem .55rem; border-radius: 999px; background: #eef2ff; color: #3730a3; }
+  .balances { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .8rem; }
+  .bal { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; }
+  .bal .type { color: var(--muted); font-size: .85rem; }
+  .bal .avail { font-size: 1.6rem; font-weight: 700; line-height: 1.3; }
+  .bal .avail span { font-size: .85rem; font-weight: 400; color: var(--muted); margin-left: .2rem; }
+  .bal .detail { color: var(--muted); font-size: .8rem; }
+  .card { border: 1px solid var(--line); border-left: 5px solid var(--muted); border-radius: 10px; padding: .9rem 1rem; margin-top: .9rem; background: #fafafa; }
+  .card.APPROVED { border-left-color: var(--ok); background: var(--ok-bg); }
+  .card.REJECTED { border-left-color: var(--bad); background: var(--bad-bg); }
+  .card.PENDING_REVIEW { border-left-color: var(--wait); background: var(--wait-bg); }
+  .card-head { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .5rem; }
+  .badge { font-size: .8rem; font-weight: 600; padding: .15rem .6rem; border-radius: 999px; color: #fff; background: var(--muted); }
+  .badge.APPROVED { background: var(--ok); }
+  .badge.REJECTED { background: var(--bad); }
+  .badge.PENDING_REVIEW { background: var(--wait); }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: .15rem .9rem; margin: .3rem 0; font-size: .92rem; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .chip { font-size: .8rem; padding: .1rem .55rem; border-radius: 6px; background: #fff; border: 1px solid var(--line); }
+  .chip code { background: none; padding: 0; color: var(--muted); }
+  .text { white-space: pre-wrap; background: #fff; border: 1px solid var(--line); padding: .5rem .7rem; border-radius: 8px; margin: .3rem 0 .5rem; }
+  .shortfall { color: var(--bad); font-weight: 600; }
+  .error { color: var(--bad); }
+  .ok { color: var(--ok); font-weight: 600; }
+  .muted { color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="logo">請假申請服務<small>Demo</small></div>
+    <label>身分
+      <select id="identity">
+        <option value="E001">E001・員工</option>
+        <option value="E002">E002・員工</option>
+        <option value="E003">E003・員工</option>
+        <option value="M001">M001・主管</option>
+        <option value="M002">M002・主管</option>
+        <option value="H001">H001・HR</option>
+      </select>
+    </label>
+    <span id="role" class="role-tag"></span>
+  </div>
+</header>
+
+<main>
+<p class="note">Demo 身分切換（送出 <code>X-User-Id</code> header），正式環境由登入取代。</p>
+
+<section>
+  <h2>送出申請</h2>
+  <textarea id="text" placeholder="用一句話描述，例：明天想請一天特休"></textarea>
+  <div class="row"><button id="submit" class="primary">送出</button> <span id="submit-msg" class="muted"></span></div>
+  <div id="result"></div>
+</section>
+
+<section>
+  <h2>我的餘額</h2>
+  <div id="balances" class="muted">載入中…</div>
+</section>
+
+<section id="queue-section" hidden>
+  <h2>待審佇列 <button id="refresh-queue" class="small">重新整理</button></h2>
+  <div id="queue"></div>
+</section>
+</main>
+
+<script>
+"use strict";
+
+const LEAVE_TYPES = { annual: "特休", sick: "病假", personal: "事假" };
+const STATUS_LABELS = { APPROVED: "核准", REJECTED: "駁回", PENDING_REVIEW: "轉人工（主管審核）" };
+const REASON_LABELS = {
+  PARSE_NO_DATE: "沒有寫日期",
+  PARSE_NO_TYPE: "沒有寫假別",
+  PARSE_AMBIGUOUS: "內容不明確",
+  DATE_UNVERIFIED: "日期說法無法驗證",
+  DATE_MISMATCH: "日期與重算結果不符",
+  DATE_CONFLICT: "日期互相矛盾",
+  DATE_IN_PAST: "日期已經過去",
+  INVALID_RANGE: "結束時間不晚於開始時間",
+  OUTSIDE_WORKING_HOURS: "起訖不在上班時段",
+  CALENDAR_UNAVAILABLE: "辦公日曆沒有這段日期",
+  HOURS_MISMATCH: "時數與起訖不符",
+  ZERO_HOURS: "區間內沒有上班時數",
+  INSUFFICIENT_BALANCE: "可用餘額不足",
+  OVERLAPPING_REQUEST: "與已核准的申請時段重疊",
+  CONCURRENT_UPDATE: "餘額同時被更新",
+  UNKNOWN_EMPLOYEE: "員工不在名錄",
+  OTHER_EMPLOYEE_MENTIONED: "原文提到其他員工",
+  ANNUAL_NOTICE_VIOLATION: "特休需提前 1 天申請",
+  LLM_TIMEOUT: "解析逾時",
+  LLM_BAD_OUTPUT: "解析結果不合法",
+  INTERNAL_ERROR: "系統錯誤",
+};
+
+const $ = (id) => document.getElementById(id);
+
+// 身分只存在這個分頁的變數裡，兩個分頁可以各用不同身分（FE-05）
+let userId = $("identity").value;
+let role = null;
+// 冪等：同一個身分、同一段原文在收到 HTTP 回應前都沿用同一個 key（§M9 畫面 2）。
+// key 綁定身分，切換身分不清掉，切回來重送仍是同一筆。
+let pending = null;  // { key, user, text }
+let submitting = false;
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else node.setAttribute(k, v);
+  }
+  // 一律當純文字放入，原文與原因是使用者輸入，不能用 innerHTML（XSS）
+  for (const c of children) node.append(c instanceof Node ? c : String(c ?? ""));
+  return node;
+}
+
+async function api(method, path, body, extraHeaders = {}) {
+  const headers = { "X-User-Id": userId, ...extraHeaders };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, ok: res.ok, data };
+}
+
+function errorText(res) {
+  const d = res.data;
+  if (d && typeof d.message === "string") return d.message;
+  if (d && typeof d.detail === "string") return d.detail;
+  if (d && Array.isArray(d.detail)) return d.detail.map((e) => e.msg).join("；");
+  return `HTTP ${res.status}`;
+}
+
+function fmtTime(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false,
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function reasonList(reasons) {
+  if (!reasons.length) return el("span", { class: "muted" }, "無");
+  return el("div", { class: "chips" },
+    ...reasons.map((r) => el("span", { class: "chip" }, `${REASON_LABELS[r] ?? r} `, el("code", {}, r))));
+}
+
+function badge(status) {
+  return el("span", { class: `badge ${status}` }, STATUS_LABELS[status] ?? status);
+}
+
+// [標籤, 值] 的清單畫成兩欄
+function facts(pairs) {
+  const dl = el("dl", { class: "facts" });
+  for (const [k, v] of pairs) dl.append(el("dt", {}, k), el("dd", {}, v));
+  return dl;
+}
+
+const span = (req) => `${fmtTime(req.start)} → ${fmtTime(req.end)}`;
+
+// 回應回來時身分已經換掉，就丟掉這個回應，避免舊身分的資料蓋掉新身分的畫面
+async function fetchFor(method, path, body, extraHeaders) {
+  const forUser = userId;
+  let res;
+  try {
+    res = await api(method, path, body, extraHeaders);
+  } catch (e) {
+    res = { status: 0, ok: false, data: { message: "網路錯誤，請重新整理" } };
+  }
+  return forUser === userId ? res : null;
+}
+
+async function loadBalances() {
+  const res = await fetchFor("GET", `/balances/${encodeURIComponent(userId)}`);
+  if (res === null) return null;
+  const box = $("balances");
+  box.replaceChildren();
+  box.className = res.ok ? "balances" : "";
+  if (!res.ok) { box.append(el("span", { class: "error" }, errorText(res))); return null; }
+  box.append(...Object.entries(res.data.balances).map(([type, b]) =>
+    el("div", { class: "bal" },
+      el("div", { class: "type" }, LEAVE_TYPES[type] ?? type),
+      el("div", { class: "avail" }, b.available_hours, el("span", {}, "小時可用")),
+      el("div", { class: "detail" }, `總額 ${b.total_hours} h・已預留 ${b.reserved_hours} h`))));
+  return res.data.balances;
+}
+
+function resultCard(req, balances) {
+  const pairs = [
+    ["假別", LEAVE_TYPES[req.leave_type] ?? "—"],
+    ["起訖", span(req)],
+    ["計算時數", req.hours == null ? "—" : `${req.hours} 小時`],
+  ];
+  const b = balances && req.leave_type ? balances[req.leave_type] : null;
+  if (b) pairs.push([`${LEAVE_TYPES[req.leave_type]}可用`, `${b.available_hours} 小時`]);
+  pairs.push(["理由", reasonList(req.reasons)]);
+  const card = el("div", { class: `card ${req.status}` },
+    el("div", { class: "card-head" }, badge(req.status), el("span", { class: "muted" }, req.status)),
+    facts(pairs));
+  // API 只回 reason code；轉人工不預留，所以差額 = 申請時數 − 目前可用
+  if (b && req.reasons.includes("INSUFFICIENT_BALANCE") && req.hours != null) {
+    card.append(el("div", { class: "shortfall" }, `可用餘額不足，差 ${round2(req.hours - b.available_hours)} 小時`));
+  }
+  return card;
+}
+
+async function submit() {
+  if (submitting) return;
+  const text = $("text").value.trim();
+  if (!text) { $("submit-msg").textContent = "請輸入請假內容"; return; }
+  submitting = true;
+  $("submit").disabled = true;
+  if (pending === null || pending.user !== userId || pending.text !== text) {  // 新的申請才換 key
+    pending = { key: crypto.randomUUID(), user: userId, text };
+  }
+  const mine = pending;
+  $("submit-msg").textContent = "送出中…";
+  const forUser = userId;
+  let res;
+  try {
+    res = await api("POST", "/leave-requests", { text }, { "Idempotency-Key": mine.key });
+  } catch (e) {
+    // 送出期間換了身分：不在別人的畫面提示重送（key 仍保留，切回來重送沿用）
+    if (forUser !== userId) return;
+    // 只有 POST 本身的網路錯誤才重送：保留 key，伺服器不會建立第二筆
+    $("submit-msg").textContent = "網路錯誤，請按「重送」（沿用同一筆申請）";
+    $("submit").textContent = "重送";
+    return;
+  } finally {
+    submitting = false;
+    $("submit").disabled = false;
+  }
+  if (pending === mine) pending = null;  // 已收到回應：下一次送出是新的申請
+  if (forUser !== userId) return;  // 送出期間換了身分：switchIdentity 已清掉畫面
+  $("submit").textContent = "送出";
+  $("submit-msg").textContent = "";
+  $("result").replaceChildren();
+  if (!res.ok) {
+    $("result").append(el("p", { class: "error" }, errorText(res)));
+    return;
+  }
+  // 申請已建立；之後畫面更新失敗只顯示錯誤，不會提示重送
+  const balances = await loadBalances();
+  if (forUser !== userId) return;
+  $("result").append(resultCard(res.data, balances));
+  if (role === "MANAGER" || role === "HR") loadQueue();
+}
+
+async function review(req, action, buttons, msg) {
+  buttons.forEach((b) => { b.disabled = true; });
+  msg.className = "muted";
+  msg.textContent = "處理中…";
+  try {
+    const res = await api("POST", `/leave-requests/${encodeURIComponent(req.id)}/review`, { action, version: req.version });
+    if (res.ok) {
+      msg.className = "ok";
+      msg.textContent = res.data.status === "APPROVED" ? "已核准" : "已駁回";
+      loadBalances();
+      return;
+    }
+    msg.className = "error";
+    // CONFLICT = 版本過期或已不是待審；其他 409（餘額不足、重疊）重新整理也核准不了，顯示原因
+    msg.textContent = res.status === 409 && res.data?.error === "CONFLICT"
+      ? "已被他人處理，請重新整理" : errorText(res);
+  } catch (e) {
+    msg.className = "error";
+    msg.textContent = "網路錯誤，請重新整理後再試";
+  }
+  buttons.forEach((b) => { b.disabled = false; });
+}
+
+function queueItem(req) {
+  const msg = el("span", { class: "review-msg" });
+  const approve = el("button", { class: "approve" }, "核准");
+  const reject = el("button", { class: "reject" }, "駁回");
+  const buttons = [approve, reject];
+  approve.addEventListener("click", () => review(req, "approve", buttons, msg));
+  reject.addEventListener("click", () => review(req, "reject", buttons, msg));
+  return el("div", { class: "card PENDING_REVIEW" },
+    el("div", { class: "card-head" }, el("strong", {}, req.employee_id),
+      el("span", { class: "muted" }, `送出於 ${fmtTime(req.submitted_at)}・version ${req.version}`)),
+    el("div", { class: "text" }, req.text),
+    facts([
+      ["假別", LEAVE_TYPES[req.leave_type] ?? "—"],
+      ["起訖", span(req)],
+      ["時數", req.hours == null ? "—" : `${req.hours} 小時`],
+      ["原因", req.reason ?? "—"],
+      ["轉人工理由", reasonList(req.reasons)],
+    ]),
+    el("div", { class: "row" }, approve, reject, msg));
+}
+
+async function loadQueue() {
+  const box = $("queue");
+  const res = await fetchFor("GET", "/leave-requests?status=PENDING_REVIEW");
+  if (res === null) return;
+  box.replaceChildren();
+  if (!res.ok) { box.append(el("p", { class: "error" }, errorText(res))); return; }
+  if (!res.data.length) { box.append(el("p", { class: "muted" }, "沒有待審的申請")); return; }
+  box.append(...res.data.map(queueItem));
+}
+
+async function switchIdentity() {
+  userId = $("identity").value;
+  role = null;
+  $("submit").textContent = "送出";
+  $("submit-msg").textContent = "";
+  $("result").replaceChildren();
+  $("queue").replaceChildren();
+  $("queue-section").hidden = true;
+  const res = await fetchFor("GET", "/me");
+  if (res === null) return;
+  if (!res.ok) { $("role").textContent = errorText(res); return; }
+  role = res.data.role;
+  $("role").textContent = { EMPLOYEE: "員工", MANAGER: "主管", HR: "HR" }[role] ?? role;
+  loadBalances();
+  // 只決定要不要顯示；權限一律由後端判斷
+  if (role === "MANAGER" || role === "HR") {
+    $("queue-section").hidden = false;
+    loadQueue();
+  }
+}
+
+$("identity").addEventListener("change", switchIdentity);
+$("submit").addEventListener("click", submit);
+$("refresh-queue").addEventListener("click", loadQueue);
+switchIdentity();
+</script>
+</body>
+</html>

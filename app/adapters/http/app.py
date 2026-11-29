@@ -3,10 +3,12 @@
 身分只來自 X-User-Id header（§6.1）。handler 都是同步函式，由 FastAPI 的 threadpool 並行執行。
 """
 
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.adapters.http.schemas import (
     BalancesOut,
@@ -28,6 +30,8 @@ from app.ports.holidays import HolidayCalendar
 from app.ports.identity import IdentityProvider
 from app.ports.parser import LeaveParser
 from app.ports.repositories import Repositories
+
+FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
 
 _ERRORS = {
     404: {"model": ErrorOut, "description": "不存在，或無權查看（不洩漏資源存在）"},
@@ -113,6 +117,8 @@ def create_app(
     def get_balances(employee_id: str, user: User) -> BalancesOut:
         return BalancesOut.of(employee_id, queries.get_balances(user, employee_id))
 
+    # 必須最後掛：掛在 "/" 會吃掉所有路徑，放在 API 路由之前會把它們蓋掉（M9）
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
     return app
 
 
