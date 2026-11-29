@@ -276,6 +276,8 @@ def test_rule_10_overlap_is_time_interval_intersection(new, old, expected):
         ("下週三上午半天", at(12, 2, 9), at(12, 2, 12), True),
         ("下週三上午半天、下午半天", at(12, 2, 8, 30), at(12, 2, 17, 30), True),  # 兩種都寫
         ("下週三下午 半天", at(12, 2, 13), at(12, 2, 17), True),  # 中間有空白
+        # 跨日：只比時刻不比日期的實作會放行（Codex review e4bdf83）
+        ("12/2 到 12/3，最後一天下午半天", at(12, 2, 13), at(12, 3, 17, 30), True),
         ("下週三下午半天", at(12, 2, 13), at(12, 2, 17, 30), False),  # 邊界：剛好下午半天
         ("下週三上午半天", at(12, 2, 8, 30), at(12, 2, 12), False),  # 邊界：剛好上午半天
         ("下週三請半天", at(12, 2, 13), at(12, 2, 17), False),  # 沒說上下午 → 交給 ambiguities
@@ -286,6 +288,7 @@ def test_rule_10_overlap_is_time_interval_intersection(new, old, expected):
         "morning_shifted",
         "both_halves",
         "spaced",
+        "multi_day",
         "exact_afternoon",
         "exact_morning",
         "unqualified_half",
