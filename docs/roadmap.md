@@ -26,7 +26,7 @@
   - 選填 `LLM_JSON_MODE`，開啟時送 `response_format: {"type": "json_object"}`。
   - 輸出整段被一組 markdown 圍欄包住時，先剝掉再檢查 schema，省一次 repair。這會改變 LLM-09 的契約。
   - HTTP 429／503 視為可重試，算在現有的 2 次呼叫預算內，照 `Retry-After` 等，但不超過排隊期限。兩次都失敗時，可以新增 `LLM_UNAVAILABLE`，讓監控分得出「被限流」和「程式錯」。目前兩者都記成 `INTERNAL_ERROR` 轉人工。
-- **`LEAVE_UNIT_MINUTES` 的實際進位**：目前設成 1 以外的值會啟動報錯（CFG-05）。出題主管 11/30 回覆單位可以自己訂，這次選 1 分鐘（理由見[業務規則](business-rules.md)）。之後公司要改成 30 分鐘或 1 小時時，要決定計算出的分鐘數怎麼進位，以及它和 `stated_hours`、`HOURS_MISMATCH`、餘額檢查的關係。
+- **較大的最小請假單位（`LEAVE_UNIT_MINUTES` 大於 1）**：目前是 1 分鐘、不進位，設成 1 以外的值會啟動報錯（CFG-05）。出題主管 11/30 回覆單位可以自己訂，這次選 1 分鐘（理由見[業務規則](business-rules.md)），不進位是刻意的選擇。只有公司政策規定 30 分鐘或 1 小時時才需要做，要決定計算出的分鐘數怎麼進位，以及它和 `stated_hours`、`HOURS_MISMATCH`、餘額檢查的關係。
 - **行事曆自動同步**：目前假日資料是用 `scripts/fetch_holidays.py` 手動下載到 `data/holidays/`，服務執行時只讀本地檔。刻意不在每次請假時直接連政府 API，原因有兩個：外部服務故障時每筆請假都會受影響，而且測試與評估的結果要能重現。之後打算改成排程定期下載，資料有變動就開 PR 讓人確認；服務啟動時也會檢查下一年度的資料有沒有載入，沒有就發出警告。
 - **前端同一個分頁切換身分的重送**：E001 送出遇到網路錯誤後，先切到 E002 也送一筆，再切回 E001 重送，會用新的 `Idempotency-Key`。只會發生在 Demo 的身分切換；同時段的第二筆也會被重疊檢查轉人工、不預留，所以沒修（Codex review 0c55a1c）。
 
@@ -34,7 +34,7 @@
 
 | 類別 | 項目 |
 |---|---|
-| 產品 | 完整前端（框架化、真正的登入流程、RWD、通知）；撤銷請假與退回預留（見上）；實際扣除（假期過後或薪資結算時） |
+| 產品 | 完整前端（框架化、真正的登入流程、RWD、通知）；撤銷請假與退回預留（見上）；實際扣除（假期過後或薪資結算時）；系統核准後由主管確認或知情（`DECISION_MODE=recommend`，見上） |
 | 身分 | 改接公司 IdP（OIDC／JWT），只換 `app/adapters/identity/header.py` 這一個 adapter |
 | 規模 | SQLite 換 Postgres（`SELECT ... FOR UPDATE` 或維持樂觀鎖）；API gateway 與每人 rate limit；LLM 呼叫改成非同步佇列；多副本部署（見「交付 2」） |
 | 隱私 | 本地模型（vLLM／Ollama）只換 parser adapter；送出前遮罩原因裡的健康資訊；log 的保存期限與遮罩政策 |
